@@ -1,12 +1,21 @@
 // ─── توابع مرکزی عادت‌ها: هدف، بازه، شمارش ─────────────────────────────────────
 
-import { compareISO, todayISO } from './jalali'
+import { compareISO, dateFromISO, todayISO, weekdayOf } from './jalali'
 import type { ISODate } from './jalali'
 import type { Habit, HabitEvents } from './types'
 
 /** آیا این عادت « چند بار در روز » است؟ */
 export function isPerDay(habit: Habit): boolean {
   return (habit.perDay ?? 0) > 0
+}
+
+/**
+ * آیا روز d داخل برنامه‌ی هفتگی عادت است؟
+ * بدون weekdays انتخاب‌شده هر روز روزِ عادت است؛ در غیر این صورت فقط روزهای انتخابی.
+ */
+export function isScheduled(habit: Pick<Habit, 'weekdays'>, day: ISODate): boolean {
+  const days = habit.weekdays ?? []
+  return days.length === 0 || days.includes(weekdayOf(dateFromISO(day)))
 }
 
 /** هدف روزانه: برای عادت چند بار در روز همان perDay، وگرنه ۱ */
@@ -78,9 +87,10 @@ export function dayComplete(habit: Habit, checks: Record<string, number> | undef
   return todayCount(habit, checks, events, day) >= dailyTarget(habit)
 }
 
-/** آیا هنوز می‌توان امروز چیزی ثبت کرد؟ ( عادت تمام‌شده خیر ) */
+/** آیا هنوز می‌توان امروز چیزی ثبت کرد؟ ( روز خارج از برنامه و عادت تمام‌شده خیر ) */
 export function canLogToday(habit: Habit, day: ISODate = todayISO()): boolean {
-  return inRange(habit, day) && !habit.archived && !habit.deleted
+  if (!inRange(habit, day) || habit.archived || habit.deleted) return false
+  return isScheduled(habit, day)
 }
 
 /**

@@ -3,9 +3,9 @@ import { useMemo, useState } from 'react'
 import { Checkbox } from '../components/Checkbox'
 import { DatePick } from '../components/DatePick'
 import { dispatch, useAppState } from '../lib/appStore'
-import { addDays, dateFromISO, startOfWeek, todayISO } from '../lib/jalali'
-import { bestStreak, currentStreak, isChecked, weekCount } from '../lib/habits'
-import { canLogMore, dailyTarget, daysLeft, elapsedDays, isFinished, isPerDay, todayCount, totalDays } from '../lib/habitCore'
+import { addDays, dateFromISO, J_WEEKDAYS, J_WEEKDAYS_SHORT, startOfWeek, todayISO } from '../lib/jalali'
+import { bestStreak, currentStreak, isChecked, weekCount, weeklyTarget } from '../lib/habits'
+import { canLogMore, dailyTarget, daysLeft, elapsedDays, isFinished, isPerDay, isScheduled, todayCount, totalDays } from '../lib/habitCore'
 import { PALETTE, type Habit, type HabitChecks, type HabitEvents } from '../lib/types'
 
 export function HabitsPage() {
@@ -39,18 +39,24 @@ function HabitForm({ initial, onClose }: { initial: Partial<Habit>; onClose: () 
   const isNew = !initial.id
   const [name, setName] = useState(initial.name ?? '')
   const [color, setColor] = useState(initial.color ?? PALETTE[4])
-  const [target, setTarget] = useState(initial.targetPerWeek ?? 7)
+  const [target, setTarget] = useState(initial.weekdays?.length ? 0 : initial.targetPerWeek ?? 7)
+  const [weekdays, setWeekdays] = useState<number[]>(initial.weekdays ?? [])
   const [perDay, setPerDay] = useState<number>(initial.perDay ?? 0)
   const [startDate, setStartDate] = useState(initial.startDate ?? '')
   const [endDate, setEndDate] = useState(initial.endDate ?? '')
   const [reminder, setReminder] = useState(initial.reminderTime ?? '')
+
+  const toggleDay = (i: number) =>
+    setWeekdays((w) => (w.includes(i) ? w.filter((d) => d !== i) : [...w, i].sort((a, b) => a - b)))
 
   const save = () => {
     if (!name.trim()) return
     const fields = {
       name: name.trim(),
       color,
-      targetPerWeek: perDay > 0 ? 7 : target,
+      // با روزهای انتخابی، هدف هفتگی = تعداد همان روزها
+      targetPerWeek: weekdays.length > 0 ? weekdays.length : perDay > 0 ? 7 : target,
+      weekdays: weekdays.length > 0 ? weekdays : undefined,
       perDay: perDay > 0 ? perDay : undefined,
       // بی‌پایان: startDate هم پاک می‌شود تا ردیف « روز x از y » نشان داده نشود
       startDate: endDate ? startDate || undefined : undefined,
@@ -73,8 +79,22 @@ function HabitForm({ initial, onClose }: { initial: Partial<Habit>; onClose: () 
         ))}
       </div>
 
+      {perDay === 0 && (
+        <>
+          <label style={{ fontSize: 12, color: 'var(--text-2)' }}>
+            روزهای هفته {weekdays.length > 0 ? `· هدف: ${weekdays.length} روز` : '· خالی = هر روز'}
+          </label>
+          <div className="seg weekdays">
+            {J_WEEKDAYS_SHORT.map((w, i) => (
+              <button key={w} type="button" className={weekdays.includes(i) ? 'on' : ''} aria-label={J_WEEKDAYS[i]}
+                aria-pressed={weekdays.includes(i)} onClick={() => toggleDay(i)}>{w}</button>
+            ))}
+          </div>
+        </>
+      )}
+
       <label style={{ fontSize: 12, color: 'var(--text-2)' }}>
-        {perDay > 0 ? `هدف روزانه: ${perDay} بار` : 'هدف هفتگی: چند روز در هفته'}
+        {perDay > 0 ? `هدف روزانه: ${perDay} بار` : weekdays.length > 0 ? `هدف هفتگی: ${weekdays.length} روز` : 'هدف هفتگی: چند روز در هفته'}
       </label>
       {perDay > 0 ? (
         <div className="row" style={{ alignItems: 'center' }}>
@@ -84,10 +104,15 @@ function HabitForm({ initial, onClose }: { initial: Partial<Habit>; onClose: () 
           <button type="button" className="chip" onClick={() => setPerDay(0)}>حذف هدف روزانه</button>
         </div>
       ) : (
-        <>
-          <input aria-label="هدف هفتگی" type="range" min={1} max={7} value={target} onChange={(e) => setTarget(Number(e.target.value))} />
-          <button type="button" className="chip" onClick={() => setPerDay(8)}><Plus size={13} /> چند بار در روز</button>
-        </>
+        weekdays.length === 0 && (
+          <>
+            <input aria-label="هدف هفتگی" type="range" min={1} max={7} value={target} onChange={(e) => setTarget(Number(e.target.value))} />
+            <button type="button" className="chip" onClick={() => setPerDay(8)}><Plus size={13} /> چند بار در روز</button>
+          </>
+        )
+      )}
+      {weekdays.length > 0 && perDay === 0 && (
+        <button type="button" className="chip" style={{ alignSelf: 'flex-start' }} onClick={() => setPerDay(8)}><Plus size={13} /> چند بار در روز</button>
       )}
 
       <label style={{ fontSize: 12, color: 'var(--text-2)' }}>بازه ( اختیاری؛ برای چالش‌های محدود )</label>
@@ -158,10 +183,12 @@ function HabitRow({ habit, checks, events, today, onEdit }: {
 
   const log = (delta: 1 | -1) => dispatch({ type: 'logHabit', id: habit.id, day: today, delta })
   const toggle = () => dispatch({ type: 'toggleHabit', id: habit.id, day: today })
+  // روزِ خارج از برنامه‌ی هفتگی: تیک و ضربه ندارد
+  const offDay = !isScheduled(habit, today)
   // ضربه‌ی بعدی فقط تا هدف روزانه؛ عادت تمام‌شده یا شروع‌نشده هم تیک نمی‌خورد
   const full = !canLogMore(habit, checks, events, today)
   const mainClick = () => {
-    if (notStarted) return
+    if (notStarted || offDay) return
     if (perDay) {
       if (!full) log(1)
     } else if (!isFinished(habit, today)) {
@@ -173,36 +200,41 @@ function HabitRow({ habit, checks, events, today, onEdit }: {
     <div className={`habit${isFinished(habit, today) ? ' finished' : ''}`}>
       {perDay ? (
         <div className="habit-counter" role="group" aria-label={`ثبت ${habit.name}`}>
-          <button type="button" className="check count-btn" aria-label="کاهش" disabled={notStarted || count === 0} onClick={() => log(-1)}><Minus size={14} strokeWidth={2.6} /></button>
+          <button type="button" className="check count-btn" aria-label="کاهش" disabled={notStarted || offDay || count === 0} onClick={() => log(-1)}><Minus size={14} strokeWidth={2.6} /></button>
           <span className="counter" aria-live="polite">{count}/{target}</span>
           {/* با رسیدن به هدف، « + » به تیکِ « انجام شد » تبدیل می‌شود */}
-          <button type="button" className={`check count-btn${full ? ' done' : ''}`} aria-label={full ? 'امروز کامل شد' : 'افزودن'} disabled={notStarted || full} onClick={() => log(1)}>
+          <button type="button" className={`check count-btn${full ? ' done' : ''}`} aria-label={full ? 'امروز کامل شد' : 'افزودن'} disabled={notStarted || offDay || full} onClick={() => log(1)}>
             {full ? <Check size={14} strokeWidth={3} /> : <Plus size={14} strokeWidth={2.6} />}
           </button>
         </div>
       ) : (
-        <Checkbox checked={done} label={done ? 'برداشتن تیک' : 'تیک امروز'} onChange={toggle} />
+        <Checkbox checked={done} label={done ? 'برداشتن تیک' : 'تیک امروز'} onChange={toggle} disabled={notStarted || offDay || isFinished(habit, today)} />
       )}
       <button
         type="button"
         className="habit-main"
         onClick={mainClick}
-        disabled={notStarted || (!perDay && isFinished(habit, today))}
+        disabled={notStarted || offDay || (!perDay && isFinished(habit, today))}
         aria-label={`${habit.name}: ${perDay ? 'ثبت ضربه' : done ? 'برداشتن تیک' : 'تیک امروز'}`}
       >
         <span className="habit-name">{habit.name}</span>
         <div className="bar">
-          {Array.from({ length: Math.min(habit.targetPerWeek, 7) }, (_, i) => <i key={i} className={i < week ? 'on' : ''} />)}
+          {Array.from({ length: Math.min(weeklyTarget(habit), 7) }, (_, i) => <i key={i} className={i < week ? 'on' : ''} />)}
         </div>
         <div className="habit-stat">
           {notStarted ? (
             <>شروع در {startsIn} روز</>
+          ) : offDay ? (
+            <>امروز جزو روزهای این عادت نیست</>
           ) : perDay ? (
             <>امروز {count} از {target} · زنجیره {streak}{best > streak ? ` · رکورد ${best}` : ''}</>
           ) : (
-            <>{week} از {habit.targetPerWeek} این هفته · زنجیره {streak}{best > streak ? ` · رکورد ${best}` : ''}</>
+            <>{week} از {weeklyTarget(habit)} این هفته · زنجیره {streak}{best > streak ? ` · رکورد ${best}` : ''}</>
           )}
         </div>
+        {habit.weekdays?.length ? (
+          <div className="habit-range">هر {habit.weekdays.map((i) => J_WEEKDAYS[i]).join('، ')}</div>
+        ) : null}
         {habit.startDate && !notStarted && (
           <div className="habit-range">
             <CalendarClock size={12} style={{ verticalAlign: -2 }} /> روز {elapsed} از {total || '∞'}

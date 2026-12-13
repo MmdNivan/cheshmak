@@ -66,6 +66,11 @@ export interface Habit {
    * در غیر این صورت targetPerWeek = چند روز در هفته هدف است ( 7 = هر روز ).
    */
   targetPerWeek: number
+  /**
+   * روزهای هفته‌ی برنامه ( 0 = شنبه … 6 = جمعه )؛ خالی یا undefined = هر روز.
+   * با انتخاب روزها، targetPerWeek = تعداد همین روزها است.
+   */
+  weekdays?: number[]
   /** تعداد دفعات هدف در هر روز؛ undefined = عادت عادی ( یک تیک در روز ) */
   perDay?: number
   /** روز شروع ( 'YYYY-MM-DD' جلالی )؛ undefined = از روز ساخت */
@@ -80,6 +85,9 @@ export interface Habit {
   deleted: boolean
 }
 
+/** نوع مناسبت: آیکون و رنگش از همینجا می‌آید */
+export type OccasionType = 'birthday' | 'anniversary' | 'countdown' | 'other'
+
 /**
  * مناسبت: رویدادی که در یک روز مشخص رخ می‌دهد و معمولاً هر سال تکرار می‌شود.
  * روز نمایش از date و « امروز » حساب می‌شود ( occasions.ts )، پس با گذشت روز
@@ -92,6 +100,8 @@ export interface Occasion {
   date: ISODate
   /** هر سال در همان روز تکرار شود */
   repeatYear: boolean
+  /** تولد، سالگرد، روزشمار یا دیگر؛ نسخه‌های قدیمی undefined دارند و « دیگر » می‌آیند */
+  type?: OccasionType
   note?: string
   createdAt: number
   updatedAt: number

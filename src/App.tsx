@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CalendarDays, ListTodo, Settings as SettingsIcon, Target, Sun } from 'lucide-react'
+import { CalendarDays, Cake, ListTodo, Settings as SettingsIcon, Target, Sun } from 'lucide-react'
 import { getState, initStore, isLoaded, hasPendingSave, subscribeState, useAppState } from './lib/appStore'
 import { getConfig, syncNow } from './lib/sync'
 import { startReminders } from './lib/reminders'
@@ -7,16 +7,18 @@ import { TodayPage } from './pages/Today'
 import { CalendarPage } from './pages/Calendar'
 import { ListsPage } from './pages/Lists'
 import { HabitsPage } from './pages/Habits'
+import { OccasionsPage } from './pages/Occasions'
 import { SettingsPage } from './pages/Settings'
 import { UpdatePrompt } from './components/UpdatePrompt'
 
-type Tab = 'today' | 'calendar' | 'lists' | 'habits' | 'settings'
+type Tab = 'today' | 'calendar' | 'lists' | 'habits' | 'occasions' | 'settings'
 
 const TABS: { id: Tab; label: string; Icon: typeof Sun }[] = [
   { id: 'today', label: 'امروز', Icon: Sun },
   { id: 'calendar', label: 'تقویم', Icon: CalendarDays },
   { id: 'lists', label: 'لیست‌ها', Icon: ListTodo },
   { id: 'habits', label: 'عادت‌ها', Icon: Target },
+  { id: 'occasions', label: 'مناسبت‌ها', Icon: Cake },
   { id: 'settings', label: 'تنظیمات', Icon: SettingsIcon },
 ]
 
@@ -112,6 +114,7 @@ export function App() {
         {tab === 'calendar' && <CalendarPage />}
         {tab === 'lists' && <ListsPage />}
         {tab === 'habits' && <HabitsPage />}
+        {tab === 'occasions' && <OccasionsPage />}
         {tab === 'settings' && <SettingsPage />}
       </main>
       <nav className="nav">

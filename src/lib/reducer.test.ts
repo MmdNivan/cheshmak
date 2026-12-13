@@ -76,6 +76,11 @@ describe('habits', () => {
     expect(s.habits[0]).toMatchObject({ name: 'آب', reminderTime: '08:30' })
   })
 
+  it('keeps the weekday schedule when adding', () => {
+    const s = reducer(base, { type: 'addHabit', name: 'ورزش', color: '#0090ff', targetPerWeek: 3, weekdays: [2, 4, 6] })
+    expect(s.habits[0]).toMatchObject({ weekdays: [2, 4, 6], targetPerWeek: 3 })
+  })
+
   it('edits and can clear the reminder time', () => {
     let s = reducer(base, { type: 'addHabit', name: 'آب', color: '#0090ff', targetPerWeek: 7, reminderTime: '08:30' })
     const id = s.habits[0].id
@@ -116,13 +121,18 @@ describe('habits', () => {
 
   it('occasions: add, edit, soft delete', () => {
     let s = reducer(base, { type: 'addOccasion', title: '  تولد مادر  ', date: '1385-06-31', repeatYear: true })
-    expect(s.occasions[0]).toMatchObject({ title: 'تولد مادر', date: '1385-06-31', repeatYear: true })
+    expect(s.occasions[0]).toMatchObject({ title: 'تولد مادر', date: '1385-06-31', repeatYear: true, type: 'other' })
     const id = s.occasions[0].id
     expect(reducer(base, { type: 'addOccasion', title: '   ', date: today, repeatYear: false }).occasions).toHaveLength(0)
     s = reducer(s, { type: 'updateOccasion', id, patch: { repeatYear: false } })
     expect(s.occasions[0].repeatYear).toBe(false)
     s = reducer(s, { type: 'deleteOccasion', id })
     expect(s.occasions[0].deleted).toBe(true)
+  })
+
+  it('occasion add takes an occasion type and note', () => {
+    const s = reducer(base, { type: 'addOccasion', title: 'تولد دوست', date: today, repeatYear: true, occasionType: 'birthday', note: 'کادو یادت نره' })
+    expect(s.occasions[0]).toMatchObject({ type: 'birthday', note: 'کادو یادت نره' })
   })
 })
 

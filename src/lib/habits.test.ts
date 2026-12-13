@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { bestStreak, currentStreak, weekCount } from './habits'
-import { dayComplete, dailyTarget, daysLeft, elapsedDays, isPerDay, todayCount, totalDays } from './habitCore'
+import { bestStreak, currentStreak, weekCount, weeklyTarget } from './habits'
+import { dayComplete, dailyTarget, daysLeft, elapsedDays, isPerDay, isScheduled, todayCount, totalDays } from './habitCore'
 import { addDays, startOfWeek } from './jalali'
 import type { Habit, HabitChecks, HabitEvents } from './types'
 
@@ -11,6 +11,8 @@ const daily: Habit = { id: 'h', name: 'x', color: '#000', targetPerWeek: 7, arch
 const thrice: Habit = { ...daily, targetPerWeek: 3 }
 const water: Habit = { ...daily, perDay: 8 }
 const challenge: Habit = { ...daily, startDate: '1405-09-21', endDate: '1405-10-20' } // ۳۰ روزه
+// یک‌سه‌پنج‌شنبه ( شنبه=0 → دوشنبه=2، چهارشنبه=4 ) یعنی روزهای ۲، ۴ و ۶ هفته
+const monWedFri: Habit = { ...daily, targetPerWeek: 3, weekdays: [2, 4, 6] }
 
 const checksOf = (...days: string[]): HabitChecks => Object.fromEntries(days.map((d) => [d, 1]))
 /** رویدادهای ساده: n ضربه در یک روز، یک ثانیه فاصله */
@@ -79,6 +81,21 @@ describe('weekCount', () => {
     expect(weekCount(undefined, ev, water, startOfWeek(today))).toBe(1)
     expect(weekCount(undefined, evPartial, water, startOfWeek(today))).toBe(0)
   })
+
+  it('only counts scheduled days of a weekday habit', () => {
+    // weekdayOf: شنبه=0 … جمعه=6. عادتِ [2,4,6]:
+    // 1405-09-30 دوشنبه ( 2 )، 1405-10-01 سه‌شنبه ( 3 )، 1405-10-02 چهارشنبه ( 4 )، 1405-10-04 پنجشنبه ( 6 )
+    expect(isScheduled(monWedFri, today)).toBe(false) // شنبه
+    expect(isScheduled(monWedFri, '1405-09-30')).toBe(true) // دوشنبه
+    expect(isScheduled(monWedFri, '1405-10-01')).toBe(false) // سه‌شنبه
+    expect(isScheduled(monWedFri, '1405-10-02')).toBe(true) // چهارشنبه
+    expect(isScheduled(monWedFri, '1405-10-04')).toBe(true) // پنجشنبه ( 6 )
+    // دوشنبه و پنجشنبه‌ی برنامه هر دو می‌شمارند؛ جمعه نمی‌شد اصلا
+    const c = checksOf('1405-09-30', '1405-10-04')
+    expect(weekCount(c, undefined, monWedFri, startOfWeek(today))).toBe(2)
+    // هدف هفتگی = تعداد روزهای انتخابی
+    expect(weeklyTarget(monWedFri)).toBe(3)
+  })
 })
 
 describe('currentStreak', () => {
@@ -109,6 +126,15 @@ describe('currentStreak', () => {
     expect(currentStreak(undefined, { ...eventsMap('1405-09-27', 8), ...eventsMap(today, 3) }, water, today)).toBe(1)
     // دیروز ۸/۸ و امروز ۸/۸ → زنجیره ۲
     expect(currentStreak(undefined, { ...eventsMap('1405-09-27', 8), ...eventsMap(today, 8) }, water, today)).toBe(2)
+  })
+
+  it('weekday habit: an off day today does not break the streak', () => {
+    // طبق weekdayOf: ۲۱ آذر شنبه ( 0 )، ۲۳ دوشنبه ( 2 )، ۲۵ چهارشنبه ( 4 )، ۲۷ جمعه ( 6 ).
+    // عادتِ [2,4,6] = دوشنبه/چهارشنبه/جمعه. زنجیره هفته‌محور است:
+    // هفته‌ی قبل کامل → زنجیره ۱؛ هفته‌ی قبل ناقص → ۰
+    const full = checksOf('1405-09-23', '1405-09-25', '1405-09-27')
+    expect(currentStreak(full, undefined, monWedFri, today)).toBe(1)
+    expect(currentStreak(checksOf('1405-09-25'), undefined, monWedFri, today)).toBe(0)
   })
 })
 

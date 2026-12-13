@@ -29,6 +29,9 @@ export const J_WEEKDAYS = [
   'شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه',
 ] as const
 
+/** یک‌حرفی برای چیپ‌های انتخاب روز */
+export const J_WEEKDAYS_SHORT = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'] as const
+
 /** شنبه = 0 … جمعه = 6 */
 export function weekdayOf(d: Date): number {
   return (d.getDay() + 1) % 7

@@ -72,4 +72,10 @@ describe('occasionList', () => {
     const list = occasionList([occasion({ id: 'x', deleted: true }), occasion({ id: 'y', date: '1405-09-25', repeatYear: false })], today)
     expect(list.map((v) => v.occasion.id)).toEqual(['y'])
   })
+
+  it('carries the type through untouched for the icon', () => {
+    const list = occasionList([occasion({ id: 'b', type: 'birthday' }), occasion({ id: 'c', type: undefined })], today)
+    expect(list[0].occasion.type).toBe('birthday')
+    expect(list[1].occasion.type).toBeUndefined()
+  })
 })

@@ -1,7 +1,7 @@
 // ─── reducer خالص: تمام تغییرهای state از اینجا می‌گذرد ────────────────────────
 
 import { emptyState, now, uid } from './types'
-import type { AppState, Habit, HabitChecks, HabitEvents, List, Occasion, Subtask, Task } from './types'
+import type { AppState, Habit, HabitChecks, HabitEvents, List, Occasion, OccasionType, Priority, Subtask, Task } from './types'
 import { completeTask, makeHabit, makeList, makeTask, uncompleteTask } from './store'
 import { addEvent, dailyTarget } from './habitCore'
 import { isChecked } from './habits'
@@ -10,7 +10,7 @@ import type { ISODate } from './jalali'
 export type Action =
   | { type: 'load'; state: AppState }
   | { type: 'reset' }
-  | { type: 'addTask'; listId: string; title: string; dueDate?: ISODate }
+  | { type: 'addTask'; listId: string; title: string; dueDate?: ISODate; priority?: Priority }
   | { type: 'updateTask'; id: string; patch: Partial<Task> }
   | { type: 'toggleTask'; id: string; today: ISODate }
   | { type: 'deleteTask'; id: string }
@@ -20,12 +20,12 @@ export type Action =
   | { type: 'addList'; name: string; color: string }
   | { type: 'updateList'; id: string; patch: Partial<List> }
   | { type: 'deleteList'; id: string }
-  | { type: 'addHabit'; name: string; color: string; targetPerWeek: number; reminderTime?: string; perDay?: number; startDate?: string; endDate?: string }
+  | { type: 'addHabit'; name: string; color: string; targetPerWeek: number; reminderTime?: string; perDay?: number; startDate?: string; endDate?: string; weekdays?: number[] }
   | { type: 'updateHabit'; id: string; patch: Partial<Habit> }
   | { type: 'deleteHabit'; id: string }
   | { type: 'toggleHabit'; id: string; day: ISODate }
   | { type: 'logHabit'; id: string; day: ISODate; delta: 1 | -1 }
-  | { type: 'addOccasion'; title: string; date: ISODate; repeatYear: boolean }
+  | { type: 'addOccasion'; title: string; date: ISODate; repeatYear: boolean; occasionType?: OccasionType; note?: string }
   | { type: 'updateOccasion'; id: string; patch: Partial<Occasion> }
   | { type: 'deleteOccasion'; id: string }
   | { type: 'setSettings'; patch: Partial<AppState['settings']> }
@@ -50,7 +50,7 @@ export function reducer(state: AppState, a: Action): AppState {
     case 'reset':
       return emptyState()
     case 'addTask': {
-      const task = makeTask({ listId: a.listId, title: a.title.trim(), dueDate: a.dueDate })
+      const task = makeTask({ listId: a.listId, title: a.title.trim(), dueDate: a.dueDate, priority: a.priority ?? 0 })
       if (!task.title) return state
       return { ...state, tasks: [...state.tasks, task] }
     }
@@ -90,7 +90,7 @@ export function reducer(state: AppState, a: Action): AppState {
         ...state,
         habits: [makeHabit({
           name, color: a.color, targetPerWeek: a.targetPerWeek, reminderTime: a.reminderTime,
-          perDay: a.perDay, startDate: a.startDate, endDate: a.endDate,
+          perDay: a.perDay, startDate: a.startDate, endDate: a.endDate, weekdays: a.weekdays,
         }), ...state.habits],
       }
     }
@@ -127,7 +127,7 @@ export function reducer(state: AppState, a: Action): AppState {
       const title = a.title.trim()
       if (!title) return state
       const t = now()
-      const occasion: Occasion = { id: uid(), title, date: a.date, repeatYear: a.repeatYear, createdAt: t, updatedAt: t, deleted: false }
+      const occasion: Occasion = { id: uid(), title, date: a.date, repeatYear: a.repeatYear, type: a.occasionType ?? 'other', note: a.note, createdAt: t, updatedAt: t, deleted: false }
       return { ...state, occasions: [...state.occasions, occasion] }
     }
     case 'updateOccasion':

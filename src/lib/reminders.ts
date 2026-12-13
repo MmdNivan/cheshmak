@@ -2,7 +2,7 @@
 // هر موعد فقط یک بار اطلاع داده می‌شود؛ رکوردش در localStorage است.
 
 import { dateFromISO, isoFromDate } from './jalali'
-import { dailyTarget, todayCount } from './habitCore'
+import { dailyTarget, isScheduled, todayCount } from './habitCore'
 import type { AppState } from './types'
 
 const SENT_KEY = 'yadsar:reminders:sent'
@@ -70,6 +70,8 @@ export function dueNow(state: AppState, now = new Date()): Due[] {
     // عادتِ شروع‌نشده یا تمام‌شده یادآور ندارد
     if (h.startDate && today < h.startDate) continue
     if (h.endDate && today > h.endDate) continue
+    // امروز جزو روزهای برنامه‌ی عادت نیست؟ یادآور لازم نیست
+    if (!isScheduled(h, today)) continue
     // اگر امروز به هدف روزانه رسیده، یادآور لازم نیست
     const count = todayCount(h, state.habitChecks[h.id], state.habitEvents[h.id], today)
     if (count >= dailyTarget(h)) continue
