@@ -1,0 +1,6 @@
+name = "yadsar"
+compatibility_date = "2026-12-01"
+
+# همان خروجی vite را به‌صورت فایل‌های ثابت سرو می‌کند؛ کد سروری لازم نیست
+[assets]
+directory = "./dist"
