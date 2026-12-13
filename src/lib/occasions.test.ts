@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { occasionList, nextOccasionDate } from './occasions'
+import { isPastOccasion, nextOccasionDate, occasionList } from './occasions'
 import type { Occasion } from './types'
 
 // امروز = یکشنبه ۲۲ آذر ۱۴۰۵
@@ -20,8 +20,8 @@ describe('nextOccasionDate', () => {
     expect(nextOccasionDate(occasion({ date: '1405-09-22' }), '1405-09-23')).toBe('1406-09-22')
   })
 
-  it('a non-repeating occasion is shown until its day and then dropped', () => {
-    expect(nextOccasionDate(occasion({ date: '1405-09-20', repeatYear: false }), today)).toBeUndefined()
+  it('a non-repeating occasion always shows its own date, past or not', () => {
+    expect(nextOccasionDate(occasion({ date: '1405-09-20', repeatYear: false }), today)).toBe('1405-09-20')
     expect(nextOccasionDate(occasion({ date: '1405-09-22', repeatYear: false }), today)).toBe(today)
     expect(nextOccasionDate(occasion({ date: '1405-10-01', repeatYear: false }), today)).toBe('1405-10-01')
   })
@@ -32,8 +32,18 @@ describe('nextOccasionDate', () => {
     expect(nextOccasionDate(occasion({ date: '1403-12-30' }), '1408-01-01')).toBe('1408-12-30')
   })
 
-  it('gives up on a date more than 200 years in the past', () => {
-    expect(nextOccasionDate(occasion({ date: '1000-01-01' }), today)).toBeUndefined()
+  it('gives up 200 years ahead for a very old date', () => {
+    expect(nextOccasionDate(occasion({ date: '1000-01-01' }), today)).toBe('1200-01-01')
+  })
+})
+
+describe('isPastOccasion', () => {
+  it('flags a non-repeating occasion whose day is before today', () => {
+    expect(isPastOccasion({ repeatYear: false }, '1405-09-20', today)).toBe(true)
+    expect(isPastOccasion({ repeatYear: false }, today, today)).toBe(false)
+    expect(isPastOccasion({ repeatYear: false }, '1405-10-01', today)).toBe(false)
+    // روز نمایشِ تکرارشونده همیشه امروز یا بعد است
+    expect(isPastOccasion({ repeatYear: true }, '1406-06-31', today)).toBe(false)
   })
 })
 
@@ -44,15 +54,22 @@ describe('occasionList', () => {
       today,
     )
     expect(list.map((v) => v.occasion.id)).toEqual(['a', 'b'])
-    expect(list[0]).toMatchObject({ date: '1405-09-25', years: 0, daysUntil: 3 })
-    expect(list[1]).toMatchObject({ date: '1406-06-31', years: 21, daysUntil: 283 })
+    expect(list[0]).toMatchObject({ date: '1405-09-25', years: 0, daysUntil: 3, past: false })
+    expect(list[1]).toMatchObject({ date: '1406-06-31', years: 21, daysUntil: 283, past: false })
   })
 
-  it('drops deleted and past one-time occasions', () => {
+  it('keeps a past one-time occasion, flagged, at the end of the list', () => {
     const list = occasionList(
-      [occasion({ id: 'x', deleted: true }), occasion({ id: 'y', date: '1405-01-01', repeatYear: false })],
+      [occasion({ id: 'old', date: '1405-01-01', repeatYear: false }), occasion({ id: 'soon', date: '1405-09-25', repeatYear: false })],
       today,
     )
-    expect(list).toEqual([])
+    expect(list.map((v) => v.occasion.id)).toEqual(['soon', 'old'])
+    expect(list[1]).toMatchObject({ date: '1405-01-01', daysUntil: -267, past: true })
+    expect(list[0].past).toBe(false)
+  })
+
+  it('drops deleted occasions', () => {
+    const list = occasionList([occasion({ id: 'x', deleted: true }), occasion({ id: 'y', date: '1405-09-25', repeatYear: false })], today)
+    expect(list.map((v) => v.occasion.id)).toEqual(['y'])
   })
 })

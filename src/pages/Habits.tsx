@@ -1,11 +1,11 @@
-import { Bell, BellOff, CalendarClock, Minus, Plus, Trash2 } from 'lucide-react'
+import { Bell, BellOff, CalendarClock, Check, Minus, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Checkbox } from '../components/Checkbox'
 import { DatePick } from '../components/DatePick'
 import { dispatch, useAppState } from '../lib/appStore'
 import { addDays, dateFromISO, startOfWeek, todayISO } from '../lib/jalali'
 import { bestStreak, currentStreak, isChecked, weekCount } from '../lib/habits'
-import { dailyTarget, daysLeft, elapsedDays, isPerDay, isFinished, todayCount, totalDays } from '../lib/habitCore'
+import { canLogMore, dailyTarget, daysLeft, elapsedDays, isFinished, isPerDay, todayCount, totalDays } from '../lib/habitCore'
 import { PALETTE, type Habit, type HabitChecks, type HabitEvents } from '../lib/types'
 
 export function HabitsPage() {
@@ -52,7 +52,8 @@ function HabitForm({ initial, onClose }: { initial: Partial<Habit>; onClose: () 
       color,
       targetPerWeek: perDay > 0 ? 7 : target,
       perDay: perDay > 0 ? perDay : undefined,
-      startDate: startDate || undefined,
+      // بی‌پایان: startDate هم پاک می‌شود تا ردیف « روز x از y » نشان داده نشود
+      startDate: endDate ? startDate || undefined : undefined,
       endDate: endDate || undefined,
       reminderTime: reminder || undefined,
     }
@@ -90,15 +91,26 @@ function HabitForm({ initial, onClose }: { initial: Partial<Habit>; onClose: () 
       )}
 
       <label style={{ fontSize: 12, color: 'var(--text-2)' }}>بازه ( اختیاری؛ برای چالش‌های محدود )</label>
+      <div className="seg">
+        <button type="button" className={!endDate ? 'on' : ''} onClick={() => setEndDate('')}>بی‌پایان</button>
+        <button type="button" className={endDate ? 'on' : ''} onClick={() => setEndDate(addDays(startDate || todayISO(), 30))}>تا تاریخ مشخص</button>
+      </div>
       <div className="row">
-        <label className="mini-label">
-          شروع
-          <DatePick value={startDate || todayISO()} onChange={setStartDate} />
-        </label>
-        <label className="mini-label">
-          پایان
-          <DatePick value={endDate || addDays(todayISO(), 30)} onChange={setEndDate} />
-        </label>
+        {endDate ? (
+          <>
+            <label className="mini-label">
+              شروع
+              <DatePick value={startDate || todayISO()} onChange={setStartDate} />
+            </label>
+            <label className="mini-label">
+              پایان
+              <DatePick value={endDate} onChange={setEndDate} />
+            </label>
+          </>
+        ) : (
+          // عادت بی‌پایانِ از همین امروز؛ تاریخ شروع لازم نیست
+          <span className="hint" style={{ margin: 0 }}>از امروز، بدون پایان</span>
+        )}
       </div>
 
       <div className="row" style={{ alignItems: 'center' }}>
@@ -145,6 +157,17 @@ function HabitRow({ habit, checks, events, today, onEdit }: {
   const notStarted = startsIn > 0
 
   const log = (delta: 1 | -1) => dispatch({ type: 'logHabit', id: habit.id, day: today, delta })
+  const toggle = () => dispatch({ type: 'toggleHabit', id: habit.id, day: today })
+  // ضربه‌ی بعدی فقط تا هدف روزانه؛ عادت تمام‌شده یا شروع‌نشده هم تیک نمی‌خورد
+  const full = !canLogMore(habit, checks, events, today)
+  const mainClick = () => {
+    if (notStarted) return
+    if (perDay) {
+      if (!full) log(1)
+    } else if (!isFinished(habit, today)) {
+      toggle()
+    }
+  }
 
   return (
     <div className={`habit${isFinished(habit, today) ? ' finished' : ''}`}>
@@ -152,18 +175,26 @@ function HabitRow({ habit, checks, events, today, onEdit }: {
         <div className="habit-counter" role="group" aria-label={`ثبت ${habit.name}`}>
           <button type="button" className="check count-btn" aria-label="کاهش" disabled={notStarted || count === 0} onClick={() => log(-1)}><Minus size={14} strokeWidth={2.6} /></button>
           <span className="counter" aria-live="polite">{count}/{target}</span>
-          <button type="button" className="check count-btn" aria-label="افزودن" disabled={notStarted} onClick={() => log(1)}><Plus size={14} strokeWidth={2.6} /></button>
+          {/* با رسیدن به هدف، « + » به تیکِ « انجام شد » تبدیل می‌شود */}
+          <button type="button" className={`check count-btn${full ? ' done' : ''}`} aria-label={full ? 'امروز کامل شد' : 'افزودن'} disabled={notStarted || full} onClick={() => log(1)}>
+            {full ? <Check size={14} strokeWidth={3} /> : <Plus size={14} strokeWidth={2.6} />}
+          </button>
         </div>
       ) : (
-        <Checkbox checked={done} label={done ? 'برداشتن تیک' : 'تیک امروز'}
-          onChange={() => dispatch({ type: 'toggleHabit', id: habit.id, day: today })} />
+        <Checkbox checked={done} label={done ? 'برداشتن تیک' : 'تیک امروز'} onChange={toggle} />
       )}
-      <div className="habit-main">
-        <button type="button" className="habit-name" onClick={onEdit} aria-label={`ویرایش ${habit.name}`}>{habit.name}</button>
+      <button
+        type="button"
+        className="habit-main"
+        onClick={mainClick}
+        disabled={notStarted || (!perDay && isFinished(habit, today))}
+        aria-label={`${habit.name}: ${perDay ? 'ثبت ضربه' : done ? 'برداشتن تیک' : 'تیک امروز'}`}
+      >
+        <span className="habit-name">{habit.name}</span>
         <div className="bar">
           {Array.from({ length: Math.min(habit.targetPerWeek, 7) }, (_, i) => <i key={i} className={i < week ? 'on' : ''} />)}
         </div>
-        <div style={{ fontSize: 12, color: 'var(--text-2)' }}>
+        <div className="habit-stat">
           {notStarted ? (
             <>شروع در {startsIn} روز</>
           ) : perDay ? (
@@ -173,13 +204,14 @@ function HabitRow({ habit, checks, events, today, onEdit }: {
           )}
         </div>
         {habit.startDate && !notStarted && (
-          <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
+          <div className="habit-range">
             <CalendarClock size={12} style={{ verticalAlign: -2 }} /> روز {elapsed} از {total || '∞'}
             {left !== null && ` · ${left} روز مانده`}
           </div>
         )}
-      </div>
+      </button>
       <div className="habit-side">
+        <button type="button" className="btn icon edit" aria-label={`ویرایش ${habit.name}`} onClick={onEdit}><Pencil size={15} /></button>
         {habit.reminderTime && (
           <span className="chip" title={`یادآور ${habit.reminderTime}`}>
             <Bell size={13} /> <span dir="ltr">{habit.reminderTime}</span>
@@ -188,7 +220,7 @@ function HabitRow({ habit, checks, events, today, onEdit }: {
         {confirm ? (
           <button type="button" className="btn danger" onClick={() => dispatch({ type: 'deleteHabit', id: habit.id })}>مطمئنی؟</button>
         ) : (
-          <button type="button" className="btn icon" aria-label="حذف عادت" onClick={() => setConfirm(true)}><Trash2 size={16} /></button>
+          <button type="button" className="btn icon delete" aria-label="حذف عادت" onClick={() => setConfirm(true)}><Trash2 size={16} /></button>
         )}
       </div>
     </div>

@@ -2,14 +2,21 @@ import { useMemo, useState } from 'react'
 import { TaskRow } from '../components/TaskRow'
 import { TaskSheet } from '../components/TaskSheet'
 import { QuickAdd } from '../components/QuickAdd'
+import { OccasionRow, OccasionSheet, QuickOccasion } from '../components/Occasion'
 import { dispatch, useAppState } from '../lib/appStore'
+import { occasionList } from '../lib/occasions'
 import { addDays, todayISO } from '../lib/jalali'
 import { formatLong } from '../lib/format'
 import type { Task } from '../lib/types'
 
+/** چند مناسبت نزدیک در « امروز » نشان داده می‌شود */
+const OCCASIONS_SHOWN = 5
+
 export function TodayPage() {
-  const { tasks, lists: allLists, settings } = useAppState()
+  const { tasks, lists: allLists, settings, occasions } = useAppState()
   const [openId, setOpenId] = useState<string | null>(null)
+  // برگه‌ی ویرایش مناسبت؛ جدا از تسک تا هر دو هم‌زمان باز نشوند
+  const [openOccasionId, setOpenOccasionId] = useState<string | null>(null)
   const today = todayISO()
   const showDone = settings.showCompletedToday
   const horizon = addDays(today, 7)
@@ -30,8 +37,14 @@ export function TodayPage() {
     }
   }, [tasks, allLists, today, horizon])
 
+  // مناسبت‌های گذشته ( یک‌بار مصرف ) در این فهرست نیستند؛ فقط در تقویم روی روزشان
+  const upcomingOccasions = useMemo(
+    () => occasionList(occasions, today).filter((v) => !v.past).slice(0, OCCASIONS_SHOWN),
+    [occasions, today],
+  )
   const visibleToday = showDone ? todayList : todayList.filter((t) => !t.done)
   const open = tasks.find((t) => t.id === openId)
+  const openOccasion = occasions.find((o) => o.id === openOccasionId)
 
   return (
     <>
@@ -56,7 +69,15 @@ export function TodayPage() {
           </div>
         </>
       )}
+      <h2 className="section-title" style={{ fontSize: 16, color: 'var(--text)', marginTop: 18 }}>مناسبت‌ها</h2>
+      <QuickOccasion />
+      {upcomingOccasions.length > 0 && (
+        <div className="card">
+          {upcomingOccasions.map((v) => <OccasionRow key={v.occasion.id} view={v} today={today} onEdit={setOpenOccasionId} />)}
+        </div>
+      )}
       {open && <TaskSheet task={open} onClose={() => setOpenId(null)} />}
+      {openOccasion && <OccasionSheet occasion={openOccasion} onClose={() => setOpenOccasionId(null)} />}
     </>
   )
 }

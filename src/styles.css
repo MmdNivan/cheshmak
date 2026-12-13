@@ -595,6 +595,15 @@ button {
   background: var(--accent);
 }
 
+/* نقطه‌ی مناسبت؛ رنگ متفاوت تا با تسک اشتباه نشود. مناسبت گذشته کم‌رنگ است */
+.cal-day .dots i.occ {
+  background: var(--danger);
+}
+
+.cal-day .dots i.occ.past {
+  opacity: 0.35;
+}
+
 .cal-head {
   display: flex;
   align-items: center;
@@ -622,12 +631,38 @@ button {
 .habit-main {
   flex: 1;
   min-width: 0;
+  /* کل بدنه‌ی ردیف مثل باکس تسک: کلیک = تیک یا ضربه */
+  text-align: right;
+  border-radius: 10px;
+  padding: 2px 8px;
+  margin: -2px -8px;
+}
+
+.habit-main:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.habit-main:disabled {
+  cursor: default;
+}
+
+.habit-main:active:not(:disabled) {
+  background: var(--surface-2);
 }
 
 .habit-name {
-  text-align: right;
+  display: block;
   word-break: break-word;
-  cursor: pointer;
+}
+
+.habit-stat {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.habit-range {
+  font-size: 12px;
+  color: var(--text-3);
 }
 
 .habit .bar {
@@ -687,6 +722,14 @@ button {
   cursor: not-allowed;
 }
 
+/* « + » خاموشِ عادتِ کامل‌شده: پر می‌شود تا « انجام شد » را نشان دهد، نه دایره‌ی خالیِ گمراه‌کننده */
+.count-btn.done:disabled {
+  opacity: 1;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
 .habit.finished {
   opacity: 0.55;
 }
@@ -700,7 +743,7 @@ button {
   color: var(--text-2);
 }
 
-/* ستون ثابت سمت چپ برای دکمه‌ی حذف؛ روی هر عرض یکسان */
+/* ستون ثابت سمت چپ؛ روی هر عرض یکسان */
 .habit .btn.icon,
 .habit .btn.danger {
   height: 34px;
@@ -710,11 +753,85 @@ button {
 
 .habit .btn.icon {
   width: 34px;
+}
+
+/* مدادِ ویرایش روشن‌تر از سطل است تا با هم اشتباه گرفته نشوند */
+.habit .btn.icon.edit {
+  color: var(--text);
+}
+
+.habit .btn.icon.edit:hover {
+  color: var(--accent);
+}
+
+.habit .btn.icon.delete {
   color: var(--text-3);
 }
 
-.habit .btn.icon:hover {
+.habit .btn.icon.delete:hover {
   color: var(--danger);
+}
+
+/* ─── مناسبت ─────────────────────────────────────────────────────────────── */
+.occasion {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.occasion:last-child {
+  border-bottom: 0;
+}
+
+.occasion-icon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.occasion-main {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+}
+
+.occasion-title {
+  word-break: break-word;
+}
+
+.occasion-when {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.occasion-years {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+/* مناسبت‌های تکرارشونده هرگز « گذشته » نمی‌شوند؛ این حالت فقط برای یک‌بار مصرف در تقویم است */
+.occasion.past .occasion-title {
+  color: var(--text-3);
+}
+
+.occasion-form {
+  flex-wrap: wrap;
+}
+
+.occasion-form .row {
+  flex-basis: 100%;
 }
 
 /* ─── تنظیمات ────────────────────────────────────────────────────────────── */

@@ -1,7 +1,7 @@
 // ─── یادآور داخل اپ ( وقتی اپ باز است یا مرورگر در پس‌زمینه زنده است ) ────────────
 // هر موعد فقط یک بار اطلاع داده می‌شود؛ رکوردش در localStorage است.
 
-import { dateFromISO, todayISO } from './jalali'
+import { dateFromISO, isoFromDate } from './jalali'
 import { dailyTarget, todayCount } from './habitCore'
 import type { AppState } from './types'
 
@@ -49,7 +49,8 @@ const SOON_MS = 60_000
 
 /** یادآورهایی که اکنون باید نشان داده شوند، از قدیم به جدید */
 export function dueNow(state: AppState, now = new Date()): Due[] {
-  const today = todayISO()
+  // « امروز » از همان now حساب می‌شود، نه ساعت واقعی سیستم، تا تست‌ها به تاریخ وابسته نباشند
+  const today = isoFromDate(now)
   const nowMs = now.getTime()
   const earliest = nowMs - MAX_LATE_MS
   const inWindow = (at: number) => at <= nowMs + SOON_MS && at >= earliest

@@ -104,7 +104,7 @@ export function SettingsPage() {
         </div>
       </div>
 
-      <p style={{ color: 'var(--text-3)', fontSize: 12, textAlign: 'center', marginTop: 24 }}>یادسار · نسخه ۰.۵</p>
+      <p style={{ color: 'var(--text-3)', fontSize: 12, textAlign: 'center', marginTop: 24 }}>یادسار · نسخه ۰.۶</p>
     </>
   )
 }
