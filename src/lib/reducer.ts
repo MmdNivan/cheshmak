@@ -1,9 +1,9 @@
 // ─── reducer خالص: تمام تغییرهای state از اینجا می‌گذرد ────────────────────────
 
 import { emptyState, now, uid } from './types'
-import type { AppState, Habit, HabitChecks, HabitEvents, List, Subtask, Task } from './types'
+import type { AppState, Habit, HabitChecks, HabitEvents, List, Occasion, Subtask, Task } from './types'
 import { completeTask, makeHabit, makeList, makeTask, uncompleteTask } from './store'
-import { addEvent } from './habitCore'
+import { addEvent, dailyTarget } from './habitCore'
 import { isChecked } from './habits'
 import type { ISODate } from './jalali'
 
@@ -25,6 +25,9 @@ export type Action =
   | { type: 'deleteHabit'; id: string }
   | { type: 'toggleHabit'; id: string; day: ISODate }
   | { type: 'logHabit'; id: string; day: ISODate; delta: 1 | -1 }
+  | { type: 'addOccasion'; title: string; date: ISODate; repeatYear: boolean }
+  | { type: 'updateOccasion'; id: string; patch: Partial<Occasion> }
+  | { type: 'deleteOccasion'; id: string }
   | { type: 'setSettings'; patch: Partial<AppState['settings']> }
 
 const touch = <T extends { updatedAt: number }>(x: T): T => ({ ...x, updatedAt: now() })
@@ -112,11 +115,25 @@ export function reducer(state: AppState, a: Action): AppState {
     }
     case 'logHabit': {
       // عادت چند بار در روز: هر ضربه یک رویداد مستقل است تا در همگام‌سازی هیچ ضربه‌ای گم نشود
+      const habit = state.habits.find((h) => h.id === a.id)
+      if (!habit) return state
       const prev: HabitEvents = state.habitEvents[a.id] ?? {}
       const next: HabitEvents = { ...prev }
-      next[a.day] = addEvent(next[a.day], now(), a.delta)
+      // روزی که به هدف رسیده، ضربه‌ی مثبت نمی‌گیرد ( سقف شمارنده )
+      next[a.day] = addEvent(next[a.day], now(), a.delta, dailyTarget(habit))
       return { ...state, habitEvents: { ...state.habitEvents, [a.id]: next } }
     }
+    case 'addOccasion': {
+      const title = a.title.trim()
+      if (!title) return state
+      const t = now()
+      const occasion: Occasion = { id: uid(), title, date: a.date, repeatYear: a.repeatYear, createdAt: t, updatedAt: t, deleted: false }
+      return { ...state, occasions: [...state.occasions, occasion] }
+    }
+    case 'updateOccasion':
+      return { ...state, occasions: state.occasions.map((o) => (o.id === a.id ? touch({ ...o, ...a.patch }) : o)) }
+    case 'deleteOccasion':
+      return { ...state, occasions: state.occasions.map((o) => (o.id === a.id ? touch({ ...o, deleted: true }) : o)) }
     case 'setSettings':
       return { ...state, settings: { ...state.settings, ...a.patch } }
   }

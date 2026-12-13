@@ -16,7 +16,7 @@ function habit(p: Partial<Habit>): Habit {
 }
 
 function state(p: Partial<AppState> = {}): AppState {
-  return { schemaVersion: 1, lists: [], tasks: [], habits: [], habitChecks: {}, habitEvents: {}, habitUndone: {}, settings: { theme: 'system', weekStart: 0, showCompletedToday: true }, ...p }
+  return { schemaVersion: 1, lists: [], tasks: [], habits: [], occasions: [], habitChecks: {}, habitEvents: {}, habitUndone: {}, settings: { theme: 'system', weekStart: 0, showCompletedToday: true }, ...p }
 }
 
 describe('dueNow', () => {

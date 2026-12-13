@@ -4,7 +4,7 @@
 // رکوردهای حذف‌شده نگه داشته می‌شوند تا دستگاه دیگر آن‌ها را دوباره زنده نکند.
 
 import { defaultSettings, emptyState } from './types'
-import type { AppState, Habit, HabitChecks, HabitEvents, List, Settings, Task } from './types'
+import type { AppState, Habit, HabitChecks, HabitEvents, List, Occasion, Settings, Task } from './types'
 
 type Dated = { id: string; updatedAt: number }
 
@@ -96,6 +96,7 @@ export function mergeStates(local: AppState, remote: AppState): AppState {
     habitChecks: checks.checked,
     habitUndone: checks.undone,
     habitEvents: mergeEventsMap(local.habitEvents, remote.habitEvents),
+    occasions: mergeRecords<Occasion>(local.occasions, remote.occasions),
     settings: mergeSettings(local.settings),
   }
 }
@@ -115,7 +116,7 @@ export function sameData(a: AppState, b: AppState): boolean {
     return JSON.stringify(Object.fromEntries(byId))
   }
   const canon = (s: AppState) =>
-    JSON.stringify([sortRec(s.lists), sortRec(s.tasks), sortRec(s.habits), sortMap(s.habitChecks), sortMap(s.habitUndone), sortEvents(s.habitEvents)])
+    JSON.stringify([sortRec(s.lists), sortRec(s.tasks), sortRec(s.habits), sortMap(s.habitChecks), sortMap(s.habitUndone), sortEvents(s.habitEvents), sortRec(s.occasions)])
   return canon(a) === canon(b)
 }
 
@@ -137,5 +138,6 @@ export function normalize(raw: unknown): AppState {
     lists: raw.lists.length ? raw.lists : base.lists,
     habitUndone: raw.habitUndone ?? {},
     habitEvents: raw.habitEvents ?? {},
+    occasions: Array.isArray(raw.occasions) ? raw.occasions : [],
   }
 }

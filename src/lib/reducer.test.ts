@@ -85,8 +85,7 @@ describe('habits', () => {
     expect(s.habits[0].reminderTime).toBeUndefined()
   })
 
-  it('toggles a check, records un-checks, and keeps checks on soft delete', () => {
-    let s = reducer(base, { type: 'addHabit', name: 'آب', color: '#0090ff', targetPerWeek: 7 })
+  it('toggles a check, records un-checks, and keeps checks on soft delete', () => {    let s = reducer(base, { type: 'addHabit', name: 'آب', color: '#0090ff', targetPerWeek: 7 })
     const id = s.habits[0].id
     s = reducer(s, { type: 'toggleHabit', id, day: today })
     expect(s.habitChecks[id][today]).toBeGreaterThan(0)
@@ -102,6 +101,28 @@ describe('habits', () => {
     s = reducer(s, { type: 'deleteHabit', id })
     expect(s.habits[0].deleted).toBe(true)
     expect(s.habitChecks[id]).toBeDefined()
+  })
+
+  it('a per-day habit stops taking strokes at its daily target', () => {
+    let s = reducer(base, { type: 'addHabit', name: 'آب', color: '#0090ff', targetPerWeek: 7, perDay: 3 })
+    const id = s.habits[0].id
+    for (let i = 0; i < 5; i++) s = reducer(s, { type: 'logHabit', id, day: today, delta: 1 })
+    expect(s.habitEvents[id][today]).toHaveLength(3)
+    // برداشتن تا صفر می‌رود و پایین‌تر نه: ۳ مثبت و ۳ منفی
+    for (let i = 0; i < 5; i++) s = reducer(s, { type: 'logHabit', id, day: today, delta: -1 })
+    expect(s.habitEvents[id][today]).toHaveLength(6)
+    expect(s.habitEvents[id][today].reduce((n, e) => n + e.delta, 0)).toBe(0)
+  })
+
+  it('occasions: add, edit, soft delete', () => {
+    let s = reducer(base, { type: 'addOccasion', title: '  تولد مادر  ', date: '1385-06-31', repeatYear: true })
+    expect(s.occasions[0]).toMatchObject({ title: 'تولد مادر', date: '1385-06-31', repeatYear: true })
+    const id = s.occasions[0].id
+    expect(reducer(base, { type: 'addOccasion', title: '   ', date: today, repeatYear: false }).occasions).toHaveLength(0)
+    s = reducer(s, { type: 'updateOccasion', id, patch: { repeatYear: false } })
+    expect(s.occasions[0].repeatYear).toBe(false)
+    s = reducer(s, { type: 'deleteOccasion', id })
+    expect(s.occasions[0].deleted).toBe(true)
   })
 })
 

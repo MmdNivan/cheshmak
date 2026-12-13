@@ -83,6 +83,15 @@ export function canLogToday(habit: Habit, day: ISODate = todayISO()): boolean {
   return inRange(habit, day) && !habit.archived && !habit.deleted
 }
 
+/**
+ * سقف ضربه‌های یک روز: برای عادت چندباره همان هدف روزانه، برای عادت عادی ۱.
+ * عادتی که امروز به سقف رسیده، ضربه‌ی بیشتری نمی‌گیرد.
+ */
+export function canLogMore(habit: Habit, checks: Record<string, number> | undefined, events: HabitEvents | undefined, day: ISODate): boolean {
+  if (!canLogToday(habit, day)) return false
+  return todayCount(habit, checks, events, day) < dailyTarget(habit)
+}
+
 /** شمارش کل از شروع عادت تا d */
 export function totalCount(checks: Record<string, number> | undefined, events: HabitEvents | undefined, habit: Habit, day: ISODate): number {
   let n = 0
@@ -94,7 +103,12 @@ export function totalCount(checks: Record<string, number> | undefined, events: H
   return n
 }
 
-/** افزودن یک ضربه به رویدادهای روز ( خالص؛ رندر و ذخیره با reducer ) */
-export function addEvent(existing: HabitEvents[string] | undefined, at: number, delta: 1 | -1): HabitEvents[string] {
+/**
+ * افزودن یک ضربه به رویدادهای روز ( خالص؛ رندر و ذخیره با reducer ).
+ * ضربه‌ی مثبت وقتی روز به هدف رسیده باشد نادیده گرفته می‌شود؛ منفی هم از صفر پایین نمی‌رود.
+ */
+export function addEvent(existing: HabitEvents[string] | undefined, at: number, delta: 1 | -1, cap = Number.POSITIVE_INFINITY): HabitEvents[string] {
+  const count = existing && existing.length ? eventCount(existing) : 0
+  if ((delta > 0 && count >= cap) || (delta < 0 && count <= 0)) return existing ?? []
   return [...(existing ?? []), { at, delta }]
 }

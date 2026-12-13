@@ -2,6 +2,8 @@
 // هر رکورد: id یکتا + updatedAt ( میلی‌ثانیه ) + deleted برای حذف نرم.
 // این سه فیلد پایه‌ی همگام‌سازی «آخرین برنده» به تفکیک رکورد هستند.
 
+import type { ISODate } from './jalali'
+
 export type Priority = 0 | 1 | 2 | 3 // 0 = بدون اولویت، 3 = فوری
 
 export interface List {
@@ -79,6 +81,24 @@ export interface Habit {
 }
 
 /**
+ * مناسبت: رویدادی که در یک روز مشخص رخ می‌دهد و معمولاً هر سال تکرار می‌شود.
+ * روز نمایش از date و « امروز » حساب می‌شود ( occasions.ts )، پس با گذشت روز
+ * رکورد تغییر نمی‌کند. بدون repeatYear مناسبت یک‌بار مصرف است.
+ */
+export interface Occasion {
+  id: string
+  title: string
+  /** 'YYYY-MM-DD' جلالی؛ روز اصلی مناسبت */
+  date: ISODate
+  /** هر سال در همان روز تکرار شود */
+  repeatYear: boolean
+  note?: string
+  createdAt: number
+  updatedAt: number
+  deleted: boolean
+}
+
+/**
  * تیک‌های عادت: تاریخ جلالی → لحظه‌ی آخرین تیک ( میلی‌ثانیه ).
  * برای عادت‌های عادی ( یک بار در روز ) استفاده می‌شود.
  */
@@ -90,7 +110,6 @@ export type HabitChecks = Record<string, number>
  * شمارش روز = +1 ها منهای 1- ها؛ اجتماع رویدادهای دو دستگاه، جمع درست را می‌دهد.
  */
 export type HabitEvents = Record<string, { at: number; delta: 1 | -1 }[]>
-
 
 export interface Settings {
   theme: 'light' | 'dark' | 'system'
@@ -117,6 +136,7 @@ export interface AppState {
    * لازم است تا در همگام‌سازی « برداشتن تیک » از « تیک قبلی » جلوتر باشد.
    */
   habitUndone: Record<string, HabitChecks>
+  occasions: Occasion[]
   settings: Settings
 }
 
@@ -159,6 +179,7 @@ export function emptyState(): AppState {
     habitChecks: {},
     habitEvents: {},
     habitUndone: {},
+    occasions: [],
     settings: defaultSettings(),
   }
 }
