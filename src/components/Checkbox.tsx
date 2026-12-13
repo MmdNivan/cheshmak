@@ -1,0 +1,26 @@
+import { Check } from 'lucide-react'
+
+interface Props {
+  checked: boolean
+  onChange: () => void
+  label: string
+}
+
+/** دکمه‌ی تیک دایره‌ای؛ برای تسک، زیرتسک و عادت */
+export function Checkbox({ checked, onChange, label }: Props) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      aria-label={label}
+      className="check"
+      onClick={(e) => {
+        e.stopPropagation()
+        onChange()
+      }}
+    >
+      <Check size={14} strokeWidth={3} />
+    </button>
+  )
+}
