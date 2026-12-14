@@ -9,8 +9,6 @@ import type { GithubConfig } from './github'
 import { describeError, runSync } from './syncCore'
 
 const CFG_KEY = 'cheshmak:github'
-/** کلید قبلی؛ فقط برای انتقال یک‌باره‌ی تنظیمات بعد از تغییر نام برنامه */
-const LEGACY_CFG_KEY = 'yadsar:github'
 
 export type SyncStatus = 'idle' | 'syncing' | 'ok' | 'error'
 
@@ -47,16 +45,7 @@ export function useSync(): SyncSnapshot {
 /** تنظیمات ذخیره‌شده‌ی گیت‌هاب؛ null یعنی هنوز تنظیم نشده */
 export function getConfig(): GithubConfig | null {
   try {
-    let raw = localStorage.getItem(CFG_KEY)
-    // انتقال یک‌باره از کلید قدیمی « yadsar:github »
-    if (!raw) {
-      const legacy = localStorage.getItem(LEGACY_CFG_KEY)
-      if (legacy) {
-        localStorage.setItem(CFG_KEY, legacy)
-        localStorage.removeItem(LEGACY_CFG_KEY)
-        raw = legacy
-      }
-    }
+    const raw = localStorage.getItem(CFG_KEY)
     if (!raw) return null
     const c = JSON.parse(raw) as Partial<GithubConfig>
     if (!c.owner || !c.repo || !c.token) return null
