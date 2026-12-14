@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from 'react'
 import { emptyState } from './types'
 import type { AppState } from './types'
-import { loadState, readBackup, saveBackup, saveState } from './db'
+import { loadState, migrateLegacyState, readBackup, saveBackup, saveState } from './db'
 import { normalize } from './merge'
 import { reducer } from './reducer'
 import type { Action } from './reducer'
@@ -90,6 +90,14 @@ export async function initStore(): Promise<void> {
     json = await loadState()
   } catch (e) {
     console.error('خواندن از IndexedDB شکست خورد', e)
+  }
+  // مهاجرت یک‌باره از دیتابیس قدیمی « yadsar » اگر دیتابیس جدید خالی بود
+  if (!json) {
+    try {
+      json = await migrateLegacyState()
+    } catch (e) {
+      console.error('مهاجرت داده‌ی قدیمی شکست خورد', e)
+    }
   }
   if (!json) json = readBackup() ?? undefined
   if (json) {

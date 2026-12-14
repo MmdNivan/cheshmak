@@ -13,8 +13,8 @@ export default defineConfig({
       injectRegister: 'script',
       // برنامه روی GitHub Pages با مسیر زیرپوشه هم کار می‌کند
       manifest: {
-        name: 'یادسار',
-        short_name: 'یادسار',
+        name: 'چشمک',
+        short_name: 'چشمک',
         description: 'تقویم، تسک و عادت‌های شخصی',
         lang: 'fa',
         dir: 'rtl',

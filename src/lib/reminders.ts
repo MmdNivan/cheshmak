@@ -5,7 +5,7 @@ import { dateFromISO, isoFromDate } from './jalali'
 import { dailyTarget, isScheduled, todayCount } from './habitCore'
 import type { AppState } from './types'
 
-const SENT_KEY = 'yadsar:reminders:sent'
+const SENT_KEY = 'cheshmak:reminders:sent'
 /** یادآورهایی که بیشتر از ۱۲ ساعت از موعدشان گذشته هنگام باز شدن اپ مزاحم نمی‌شوند */
 const MAX_LATE_MS = 12 * 60 * 60_000
 

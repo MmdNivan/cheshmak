@@ -32,7 +32,7 @@ export function SettingsPage() {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `yadsar-backup-${new Date().toISOString().slice(0, 10)}.json`
+    a.download = `cheshmak-backup-${new Date().toISOString().slice(0, 10)}.json`
     a.click()
     URL.revokeObjectURL(url)
   }
@@ -104,7 +104,7 @@ export function SettingsPage() {
         </div>
       </div>
 
-      <p style={{ color: 'var(--text-3)', fontSize: 12, textAlign: 'center', marginTop: 24 }}>یادسار · نسخه ۰.۷</p>
+      <p style={{ color: 'var(--text-3)', fontSize: 12, textAlign: 'center', marginTop: 24 }}>چشمک · نسخه ۰.۷</p>
     </>
   )
 }
