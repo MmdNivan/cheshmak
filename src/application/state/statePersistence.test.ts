@@ -4,18 +4,33 @@ import type { StateRepository } from '../../core/ports/storage'
 import { createStore } from './appStore'
 import { createStatePersistence } from './statePersistence'
 
+function deferred<T = void>() {
+  let resolve!: (value: T) => void
+  let reject!: (err: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
 describe('appStore + statePersistence', () => {
-  it('loads initial state, marks loaded, and flushes debounced saves on demand', async () => {
+  it('loads initial state once (single-flight init) and flushes debounced saves on demand', async () => {
+    let loadCalls = 0
     let saved: { count: number } | null = null
     const repo: StateRepository<{ count: number }> = {
-      load: async () => ({ count: 3 }),
+      load: async () => {
+        loadCalls++
+        return { count: 3 }
+      },
       save: async (s) => { saved = s },
     }
     const store = createStore({ count: 0 })
     const persistence = createStatePersistence(store, repo, undefined, 10_000)
 
     expect(store.isLoaded()).toBe(false)
-    await persistence.init()
+    await Promise.all([persistence.init(), persistence.init()])
+    expect(loadCalls).toBe(1)
     expect(store.isLoaded()).toBe(true)
     expect(store.getState()).toEqual({ count: 3 })
 
@@ -33,14 +48,59 @@ describe('appStore + statePersistence', () => {
     expect(saved).toEqual({ count: 4 })
   })
 
-  it('keeps dirty flag when repository.save fails so a later flush retries', async () => {
-    let fail = true
-    let saved: { count: number } | null = null
+  it('serializes overlapping saves so an older slow write can never overwrite a newer state', async () => {
+    const firstStarted = deferred()
+    const firstGate = deferred()
+    const order: number[] = []
+    let latestSaved: { count: number } | null = null
+
+    const repo: StateRepository<{ count: number }> = {
+      load: async () => ({ count: 0 }),
+      save: async (s) => {
+        order.push(s.count)
+        if (s.count === 1) {
+          firstStarted.resolve()
+          await firstGate.promise
+        }
+        latestSaved = s
+      },
+    }
+    const store = createStore({ count: 0 })
+    const persistence = createStatePersistence(store, repo, undefined, 10_000)
+    await persistence.init()
+
+    // شروع ذخیره‌ی نسخه‌ی ۱ که عمداً کند است
+    store.setState({ count: 1 })
+    persistence.scheduleSave()
+    const p1 = persistence.flushSave()
+    await firstStarted.promise
+
+    // حین انجام نوشتن ۱، نسخه‌ی ۲ می‌رسد و flush می‌شود
+    store.setState({ count: 2 })
+    persistence.scheduleSave()
+    const p2 = persistence.flushSave()
+    await Promise.resolve()
+
+    // نوشتن ۲ نباید قبل از اتمام نوشتن ۱ اجرا شود
+    expect(order).toEqual([1])
+    firstGate.resolve()
+    await Promise.all([p1, p2])
+
+    expect(order).toEqual([1, 2])
+    expect(latestSaved).toEqual({ count: 2 })
+  })
+
+  it('keeps dirty flag and does not block subsequent queued writes when a save fails', async () => {
+    let failNext = true
+    const saved: number[] = []
     const repo: StateRepository<{ count: number }> = {
       load: async () => ({ count: 1 }),
       save: async (s) => {
-        if (fail) throw new Error('disk full')
-        saved = s
+        if (failNext) {
+          failNext = false
+          throw new Error('disk full')
+        }
+        saved.push(s.count)
       },
     }
     const store = createStore({ count: 0 })
@@ -51,12 +111,15 @@ describe('appStore + statePersistence', () => {
     persistence.scheduleSave()
     await persistence.flushSave()
     expect(persistence.hasPendingSave()).toBe(true)
-    expect(saved).toBeNull()
+    expect(saved).toEqual([])
 
-    fail = false
+    // تلاش بعدی در صف قفل نمی‌شود و مقدار تازه را ذخیره می‌کند
+    failNext = false
+    store.setState({ count: 3 })
+    persistence.scheduleSave()
     await persistence.flushSave()
     expect(persistence.hasPendingSave()).toBe(false)
-    expect(saved).toEqual({ count: 2 })
+    expect(saved).toEqual([3])
   })
 
   it('records loadError on the store when repository reports SchemaVersionError', async () => {
