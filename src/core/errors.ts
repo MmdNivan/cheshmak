@@ -1,0 +1,62 @@
+// ─── خطاهای تایپ‌شده‌ی هسته ( مستقل از Infrastructure و Platform ) ─────────────
+
+/** فایل یا منبع درخواست‌شده وجود ندارد ( مثلاً 404 در گیت‌هاب ) */
+export class NotFoundError extends Error {
+  constructor(message = 'فایل داده در ریپو نیست') {
+    super(message)
+    this.name = 'NotFoundError'
+  }
+}
+
+/** نسخه‌ی دور از وقتی خوانده شده تغییر کرده است ( 409 ) */
+export class ConflictError extends Error {
+  constructor(message = 'نسخه‌ی روی گیت‌هاب تغییر کرده است') {
+    super(message)
+    this.name = 'ConflictError'
+  }
+}
+
+/** درخواست معتبر نبود یا قابل پردازش نیست ( 422؛ مثل شاخه‌ی ناموجود یا حجم بیش از حد ) */
+export class UnprocessableError extends Error {
+  constructor(message = 'درخواست روی گیت‌هاب قابل پردازش نیست') {
+    super(message)
+    this.name = 'UnprocessableError'
+  }
+}
+
+/** خطای احراز هویت یا دسترسی ( 401 / 403 ) */
+export class AuthError extends Error {
+  constructor(message = 'توکن یا نام ریپو درست نیست') {
+    super(message)
+    this.name = 'AuthError'
+  }
+}
+
+/** خطای خواندن یا نوشتن در ذخیره‌سازی محلی */
+export class StorageError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'StorageError'
+  }
+}
+
+/** نسخه‌ی اسکیمای داده از نسخه‌ی پشتیبانی‌شده‌ی این برنامه جدیدتر است */
+export class SchemaVersionError extends Error {
+  readonly foundVersion: number
+  readonly supportedVersion: number
+
+  constructor(foundVersion: number, supportedVersion: number) {
+    super(`نسخه‌ی داده (${foundVersion}) جدیدتر از نسخه‌ی برنامه (${supportedVersion}) است`)
+    this.name = 'SchemaVersionError'
+    this.foundVersion = foundVersion
+    this.supportedVersion = supportedVersion
+  }
+}
+
+/** شکست در مایگریشن داده بدون تخریب نسخه‌ی قبلی */
+export class MigrationError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'MigrationError'
+  }
+}
