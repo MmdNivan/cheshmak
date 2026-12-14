@@ -26,9 +26,20 @@ export class UnprocessableError extends Error {
 
 /** خطای احراز هویت یا دسترسی ( 401 / 403 ) */
 export class AuthError extends Error {
-  constructor(message = 'توکن یا نام ریپو درست نیست') {
+  constructor(message = 'توکن یا دسترسی به ریپو درست نیست') {
     super(message)
     this.name = 'AuthError'
+  }
+}
+
+/** محدودیت تعداد درخواست گیت‌هاب ( 403 با X-RateLimit-Remaining: 0 یا 429 ) */
+export class RateLimitError extends Error {
+  readonly resetAt?: number
+
+  constructor(message = 'محدودیت تعداد درخواست گیت‌هاب اعمال شده است؛ کمی بعد دوباره تلاش کن', resetAt?: number) {
+    super(message)
+    this.name = 'RateLimitError'
+    this.resetAt = resetAt
   }
 }
 

@@ -1,5 +1,6 @@
-// ─── مدل ریشه‌ی AppState ( ترکیب اسلایس‌های فیچرها + تنظیمات ) ─────────────────
+// ─── مدل ریشه‌ی AppState ( ترکیب اسلایس‌های فیچرها + تنظیمات + همگام‌سازی ) ────
 
+import type { TombstoneMap } from '../../core/sync'
 import type { EventsAction, EventsState } from '../../features/events/domain'
 import type { HabitsAction, HabitsState } from '../../features/habits/domain'
 import type { TasksAction, TasksState } from '../../features/tasks/domain'
@@ -14,6 +15,10 @@ export interface Settings {
 
 export interface AppState extends TasksState, HabitsState, EventsState {
   schemaVersion: number
+  /** سنگ‌قبرهای فشرده‌ی حذف‌ها ( کلید "<entity>:<id>" → زمان حذف ) */
+  tombstones: TombstoneMap
+  /** زمان آخرین «پاک کردن همه‌چیز» ( 0 = هرگز ) برای انتشار ریست بین دستگاه‌ها */
+  resetAt: number
   settings: Settings
 }
 

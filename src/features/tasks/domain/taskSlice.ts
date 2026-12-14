@@ -3,10 +3,24 @@
 import { now } from '../../../core/clock'
 import { isoFromDate, localTime } from '../../../core/jalali'
 import type { ReminderItem } from '../../../core/ports/notifications'
+import {
+  mergeLiveRecords,
+  tombstoneKey,
+  type TombstoneMap,
+} from '../../../core/sync'
 import { uid } from '../../../core/uid'
-import { mergeRecords } from '../../../core/sync'
 import { completeTask, uncompleteTask } from './taskLogic'
 import { makeList, makeTask, type List, type Subtask, type Task, type TasksAction, type TasksState } from './types'
+
+export interface SliceMergeOptions {
+  tombstones?: Readonly<TombstoneMap>
+  resetAt?: number
+}
+
+export interface SliceChange<TState> {
+  state: TState
+  tombstones?: TombstoneMap
+}
 
 const touch = <T extends { updatedAt: number }>(x: T): T => ({ ...x, updatedAt: now() })
 
@@ -21,49 +35,83 @@ function mapTask(state: TasksState, id: string, fn: (t: Task) => Task): TasksSta
   return changed ? { ...state, tasks } : state
 }
 
-export function tasksReducer(state: TasksState, a: TasksAction): TasksState {
+export function tasksReducer(
+  state: TasksState,
+  a: TasksAction,
+  _tombstones?: Readonly<TombstoneMap>,
+): SliceChange<TasksState> {
   switch (a.type) {
     case 'addTask': {
       const task = makeTask({ listId: a.listId, title: a.title.trim(), dueDate: a.dueDate, priority: a.priority ?? 0 })
-      if (!task.title) return state
-      return { ...state, tasks: [...state.tasks, task] }
+      if (!task.title) return { state }
+      return { state: { ...state, tasks: [...state.tasks, task] } }
     }
     case 'updateTask':
-      return mapTask(state, a.id, (t) => ({ ...t, ...a.patch }))
+      return { state: mapTask(state, a.id, (t) => ({ ...t, ...a.patch })) }
     case 'toggleTask':
-      return mapTask(state, a.id, (t) => (t.done ? uncompleteTask(t) : completeTask(t, a.today)))
-    case 'deleteTask':
-      return mapTask(state, a.id, (t) => ({ ...t, deleted: true, done: false }))
+      return { state: mapTask(state, a.id, (t) => (t.done ? uncompleteTask(t) : completeTask(t, a.today))) }
+    case 'deleteTask': {
+      if (!state.tasks.some((t) => t.id === a.id)) return { state }
+      return {
+        state: { ...state, tasks: state.tasks.filter((t) => t.id !== a.id) },
+        tombstones: { [tombstoneKey('task', a.id)]: now() },
+      }
+    }
     case 'addSubtask':
-      return mapTask(state, a.id, (t) => ({ ...t, subtasks: [...t.subtasks, { id: uid(), title: a.title.trim(), done: false }] }))
+      return { state: mapTask(state, a.id, (t) => ({ ...t, subtasks: [...t.subtasks, { id: uid(), title: a.title.trim(), done: false }] })) }
     case 'toggleSubtask':
-      return mapTask(state, a.id, (t) => ({
-        ...t,
-        subtasks: t.subtasks.map((s: Subtask) => (s.id === a.subId ? { ...s, done: !s.done } : s)),
-      }))
+      return {
+        state: mapTask(state, a.id, (t) => ({
+          ...t,
+          subtasks: t.subtasks.map((s: Subtask) => (s.id === a.subId ? { ...s, done: !s.done } : s)),
+        })),
+      }
     case 'deleteSubtask':
-      return mapTask(state, a.id, (t) => ({ ...t, subtasks: t.subtasks.filter((s) => s.id !== a.subId) }))
+      return { state: mapTask(state, a.id, (t) => ({ ...t, subtasks: t.subtasks.filter((s) => s.id !== a.subId) })) }
     case 'addList': {
       const name = a.name.trim()
-      if (!name) return state
-      return { ...state, lists: [...state.lists, makeList(name, a.color)] }
+      if (!name) return { state }
+      return { state: { ...state, lists: [...state.lists, makeList(name, a.color)] } }
     }
     case 'updateList':
-      return { ...state, lists: state.lists.map((l) => (l.id === a.id ? touch({ ...l, ...a.patch }) : l)) }
-    case 'deleteList':
+      return { state: { ...state, lists: state.lists.map((l) => (l.id === a.id ? touch({ ...l, ...a.patch }) : l)) } }
+    case 'deleteList': {
+      if (a.id === 'inbox' || !state.lists.some((l) => l.id === a.id)) return { state }
       // تسک‌های لیست به « پیش‌فرض » برمی‌گردند
       return {
-        ...state,
-        lists: state.lists.map((l) => (l.id === a.id ? touch({ ...l, deleted: true }) : l)),
-        tasks: state.tasks.map((t) => (t.listId === a.id ? touch({ ...t, listId: 'inbox' }) : t)),
+        state: {
+          lists: state.lists.filter((l) => l.id !== a.id),
+          tasks: state.tasks.map((t) => (t.listId === a.id ? touch({ ...t, listId: 'inbox' }) : t)),
+        },
+        tombstones: { [tombstoneKey('list', a.id)]: now() },
       }
+    }
   }
 }
 
-export function mergeTasksSlice(local: TasksState, remote: TasksState): TasksState {
+export function mergeTasksSlice(
+  local: TasksState,
+  remote: TasksState,
+  options: SliceMergeOptions = {},
+): { state: TasksState; revivedKeys: string[] } {
+  const resetAt = options.resetAt ?? 0
+  const lists = mergeLiveRecords<List>(local.lists, remote.lists, {
+    type: 'list',
+    tombstones: options.tombstones,
+    resetAt,
+    keep: (l) => l.id === 'inbox',
+  })
+  const tasks = mergeLiveRecords<Task>(local.tasks, remote.tasks, {
+    type: 'task',
+    tombstones: options.tombstones,
+    resetAt,
+  })
   return {
-    lists: mergeRecords<List>(local.lists, remote.lists),
-    tasks: mergeRecords<Task>(local.tasks, remote.tasks),
+    state: {
+      lists: lists.records,
+      tasks: tasks.records,
+    },
+    revivedKeys: [...lists.revivedKeys, ...tasks.revivedKeys],
   }
 }
 

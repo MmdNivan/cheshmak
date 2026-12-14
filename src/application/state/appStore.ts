@@ -7,12 +7,19 @@ export interface Store<TState> {
   setState(next: TState): void
   isLoaded(): boolean
   markLoaded(): void
+  /** شمارنده‌ی تغییرات؛ برای تشخیص تغییرات محلی */
+  getStateVersion(): number
+  /** آخرین خطای بارگذاری اولیه ( مثل SchemaVersionError ) در صورت وجود */
+  getLoadError(): unknown
+  setLoadError(error: unknown): void
   subscribe(listener: StateListener): () => void
 }
 
 export function createStore<TState>(initial: TState): Store<TState> {
-  let state: TState = initial
+  let state = initial
   let loaded = false
+  let version = 0
+  let loadError: unknown
   const listeners = new Set<StateListener>()
 
   function emit(): void {
@@ -24,6 +31,7 @@ export function createStore<TState>(initial: TState): Store<TState> {
 
     setState(next: TState): void {
       state = next
+      version++
       emit()
     },
 
@@ -33,6 +41,14 @@ export function createStore<TState>(initial: TState): Store<TState> {
       if (loaded) return
       loaded = true
       emit()
+    },
+
+    getStateVersion: () => version,
+
+    getLoadError: () => loadError,
+
+    setLoadError(error: unknown): void {
+      loadError = error
     },
 
     subscribe(listener: StateListener): () => void {

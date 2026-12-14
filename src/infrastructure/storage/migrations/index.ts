@@ -4,6 +4,8 @@
 // اگر نسخه‌ی داده از نسخه‌ی برنامه جدیدتر باشد، SchemaVersionError پرتاب می‌شود.
 
 import { MigrationError, SchemaVersionError } from '../../../core/errors'
+import { CURRENT_SCHEMA_VERSION } from '../../../core/sync'
+import { migrateV1ToV2 } from './v1_to_v2'
 
 export interface MigrationStep {
   from: number
@@ -72,5 +74,8 @@ export function createMigrator(steps: readonly MigrationStep[], targetVersion: n
   }
 }
 
-/** مایگریتر پیش‌فرض نسخه‌ی ۱ ( مراحل v1→v2 و بعدی همین‌جا اضافه می‌شوند ) */
-export const migrateAppState: Migrator = createMigrator([], 1)
+/** مایگریتر پیش‌فرض برنامه ( مراحل v1→v2 و بعدی همین‌جا ثبت می‌شوند ) */
+export const migrateAppState: Migrator = createMigrator(
+  [{ from: 1, to: 2, up: migrateV1ToV2 }],
+  CURRENT_SCHEMA_VERSION,
+)

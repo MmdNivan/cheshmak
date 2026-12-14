@@ -20,13 +20,17 @@ export function createStatePersistence<TState>(
   debounceMs = 400,
 ): StatePersistence<TState> {
   let saveTimer: ReturnType<typeof setTimeout> | undefined
+  let dirty = false
 
   async function persist(): Promise<void> {
     clearTimeout(saveTimer)
     saveTimer = undefined
+    if (!dirty) return
+    dirty = false
     try {
       await repository.save(store.getState())
     } catch (e) {
+      dirty = true
       logger?.error('ذخیره‌ی state شکست خورد', e)
     }
   }
@@ -36,14 +40,17 @@ export function createStatePersistence<TState>(
       if (store.isLoaded()) return
       const loaded = await repository.load()
       if (repository.lastLoadError) {
+        store.setLoadError(repository.lastLoadError)
         logger?.error('خطا در بارگذاری اولیه‌ی داده‌ها', repository.lastLoadError)
       }
       store.setState(loaded)
       store.markLoaded()
+      dirty = false
     },
 
     scheduleSave(): void {
       if (!store.isLoaded()) return
+      dirty = true
       clearTimeout(saveTimer)
       saveTimer = setTimeout(() => {
         void persist()
@@ -53,16 +60,17 @@ export function createStatePersistence<TState>(
     async flushSave(): Promise<void> {
       clearTimeout(saveTimer)
       saveTimer = undefined
-      if (store.isLoaded()) await persist()
+      if (store.isLoaded() && dirty) await persist()
     },
 
     hasPendingSave(): boolean {
-      return saveTimer !== undefined
+      return saveTimer !== undefined || dirty
     },
 
     async saveImmediate(state: TState): Promise<void> {
       clearTimeout(saveTimer)
       saveTimer = undefined
+      dirty = false
       await repository.save(state)
     },
   }

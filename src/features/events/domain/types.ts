@@ -23,7 +23,8 @@ export interface AppEvent {
   note?: string
   createdAt: number
   updatedAt: number
-  deleted: boolean
+  /** فقط برای سازگاری خواندن داده‌های قدیمی؛ در نسخه‌ی ۲ حذف واقعی با tombstone انجام می‌شود */
+  deleted?: boolean
 }
 
 export interface EventsState {

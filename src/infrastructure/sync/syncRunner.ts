@@ -1,7 +1,7 @@
 // ─── جریان همگام‌سازی به‌صورت خالص؛ شبکه، ساعت و state از بیرون تزریق می‌شوند ───
 // این بخش در تست بدون مرورگر و بدون Capacitor اجرا می‌شود.
 
-import { AuthError, ConflictError, MigrationError, NotFoundError, SchemaVersionError, UnprocessableError } from '../../core/errors'
+import { AuthError, ConflictError, MigrationError, NotFoundError, RateLimitError, SchemaVersionError, UnprocessableError } from '../../core/errors'
 import type { MigrationResult } from '../storage/migrations'
 
 export interface SyncCodec<TState> {
@@ -42,7 +42,8 @@ export function describeError(e: unknown): string {
   if (e instanceof ConflictError) return 'نسخه‌ی روی گیت‌هاب هم‌زمان عوض شد؛ دوباره تلاش کن'
   if (e instanceof NotFoundError) return 'فایل داده نیست'
   if (e instanceof UnprocessableError) return e.message || 'درخواست روی گیت‌هاب قابل پردازش نیست'
-  if (e instanceof AuthError) return 'توکن یا دسترسی به ریپو درست نیست'
+  if (e instanceof RateLimitError) return e.message
+  if (e instanceof AuthError) return e.message || 'توکن یا دسترسی به ریپو درست نیست'
   if (e instanceof TypeError) return 'اینترنت در دسترس نیست'
   if (e instanceof SyntaxError) return 'فایل داده روی گیت‌هاب معتبر نیست'
   return e instanceof Error ? e.message : 'خطای ناشناخته'

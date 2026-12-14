@@ -13,7 +13,8 @@ export interface List {
   sortOrder: number
   createdAt: number
   updatedAt: number
-  deleted: boolean
+  /** فقط برای سازگاری خواندن داده‌های قدیمی؛ در نسخه‌ی ۲ حذف واقعی با tombstone انجام می‌شود */
+  deleted?: boolean
 }
 
 export type RepeatUnit = 'day' | 'week' | 'month' | 'year'
@@ -53,7 +54,8 @@ export interface Task {
   subtasks: Subtask[]
   createdAt: number
   updatedAt: number
-  deleted: boolean
+  /** فقط برای سازگاری خواندن داده‌های قدیمی؛ در نسخه‌ی ۲ حذف واقعی با tombstone انجام می‌شود */
+  deleted?: boolean
 }
 
 export interface TasksState {

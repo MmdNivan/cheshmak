@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { SchemaVersionError } from '../core/errors'
 import { UpdatePrompt } from '../shared/ui/UpdatePrompt'
 import { appRuntime } from './bootstrap'
 import { readHashTab, TABS, writeHashTab, type Tab } from './navigation/routes'
@@ -61,6 +62,23 @@ export function App() {
   }, [ready])
 
   if (!ready) return null
+
+  const loadError = appRuntime.store.getLoadError()
+  if (loadError instanceof SchemaVersionError) {
+    return (
+      <div className="app" dir="rtl">
+        <main className="page" style={{ display: 'grid', placeItems: 'center', minHeight: '100dvh' }}>
+          <div className="card" style={{ maxWidth: 420, textAlign: 'center', padding: 24 }}>
+            <h2 style={{ marginTop: 0 }}>نیاز به به‌روزرسانی برنامه</h2>
+            <p style={{ color: 'var(--text-2)', fontSize: 14, lineHeight: 1.8 }}>
+              نسخه‌ی داده‌های ذخیره‌شده روی این دستگاه (نسخه‌ی {loadError.foundVersion}) جدیدتر از این نسخه‌ی برنامه (نسخه‌ی {loadError.supportedVersion}) است.
+              برای محافظت از داده‌ها هیچ تغییری ذخیره نشده است؛ لطفاً برنامه را به‌روزرسانی کن.
+            </p>
+          </div>
+        </main>
+      </div>
+    )
+  }
 
   const go = (id: Tab) => {
     writeHashTab(id)

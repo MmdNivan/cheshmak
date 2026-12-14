@@ -1,7 +1,10 @@
 // ─── مخزن ذخیره و بازیابی AppState روی KeyValueStore + ConfigStore ────────────
 // مستقل از IndexedDB و localStorage؛ روی وب و Capacitor یکسان کار می‌کند.
 // در صورت خراب بودن JSON یا شکست مایگریشن، داده‌ی خام را برای بازیابی نگه می‌دارد.
+// اگر نسخه‌ی داده از برنامه جدیدتر باشد ( SchemaVersionError )، مخزن فقط‌خواندنی
+// می‌شود تا هیچ داده‌ای با state خالی بازنویسی نشود.
 
+import { SchemaVersionError } from '../../core/errors'
 import type { LoggerPort } from '../../core/ports/logger'
 import type { ConfigStore, KeyValueStore, StateRepository } from '../../core/ports/storage'
 import { migrateAppState } from './migrations'
@@ -35,14 +38,28 @@ export function createStateRepository<TState>(
   const migrate = options.migrate ?? migrateAppState
 
   let lastLoadError: unknown
+  let readOnly = false
+
+  const safeConfigSet = (key: string, value: string): void => {
+    try {
+      config.set(key, value)
+    } catch (e) {
+      options.logger?.warn('نوشتن در ذخیره‌سازی پشتیبان شکست خورد', e)
+    }
+  }
 
   return {
     get lastLoadError() {
       return lastLoadError
     },
 
+    get isReadOnly() {
+      return readOnly
+    },
+
     async load(): Promise<TState> {
       lastLoadError = undefined
+      readOnly = false
       let json: string | undefined
       try {
         json = await kv.get(storageKey)
@@ -64,7 +81,7 @@ export function createStateRepository<TState>(
         const state = options.parse(data)
         if (migrated) {
           // قبل از بازنویسی نسخه‌ی مایگریت‌شده، کپی خام قبلی را نگه می‌داریم
-          config.set(`${backupKey}:pre-migration`, json)
+          safeConfigSet(`${backupKey}:pre-migration`, json)
           try {
             await kv.set(storageKey, JSON.stringify(state))
           } catch (e) {
@@ -74,21 +91,26 @@ export function createStateRepository<TState>(
         return state
       } catch (e) {
         lastLoadError = e
+        if (e instanceof SchemaVersionError) {
+          // داده سالم ولی متعلق به نسخه‌ی جدیدتر است: دست‌نخورده می‌ماند و نوشتن قفل می‌شود
+          readOnly = true
+          options.logger?.error('نسخه‌ی داده‌ی محلی جدیدتر از این برنامه است؛ ذخیره‌سازی قفل شد', e)
+          return options.fallback()
+        }
         options.logger?.error('داده‌ی ذخیره‌شده معتبر نبود؛ نسخه‌ی خام محفوظ ماند', e)
-        config.set(corruptKey, json)
+        safeConfigSet(corruptKey, json)
         return options.fallback()
       }
     },
 
     async save(state: TState): Promise<void> {
-      const json = JSON.stringify(state)
-      config.set(backupKey, json)
-      try {
-        await kv.set(storageKey, json)
-      } catch (e) {
-        options.logger?.error('ذخیره در مخزن اصلی شکست خورد', e)
-        throw e
+      if (readOnly) {
+        options.logger?.warn('ذخیره به دلیل جدیدتر بودن نسخه‌ی داده‌ی محلی رد شد')
+        return
       }
+      const json = JSON.stringify(state)
+      await kv.set(storageKey, json)
+      safeConfigSet(backupKey, json)
     },
   }
 }

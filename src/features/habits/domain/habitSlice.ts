@@ -3,51 +3,98 @@
 import { now } from '../../../core/clock'
 import { isoFromDate, localTime } from '../../../core/jalali'
 import type { ReminderItem } from '../../../core/ports/notifications'
+import {
+  mergeLiveRecords,
+  tombstoneKey,
+  type TombstoneMap,
+} from '../../../core/sync'
 import { addEvent, dailyTarget, isScheduled, todayCount } from './habitCore'
 import { isChecked } from './streaks'
 import { makeHabit, type Habit, type HabitChecks, type HabitEvents, type HabitsAction, type HabitsState } from './types'
 
+export interface SliceMergeOptions {
+  tombstones?: Readonly<TombstoneMap>
+  resetAt?: number
+}
+
+export interface SliceChange<TState> {
+  state: TState
+  tombstones?: TombstoneMap
+}
+
 const touch = <T extends { updatedAt: number }>(x: T): T => ({ ...x, updatedAt: now() })
 
-export function habitsReducer(state: HabitsState, a: HabitsAction): HabitsState {
+function withoutKey<T>(map: Record<string, T>, key: string): Record<string, T> {
+  if (!(key in map)) return map
+  const next = { ...map }
+  delete next[key]
+  return next
+}
+
+export function habitsReducer(
+  state: HabitsState,
+  a: HabitsAction,
+  tombstones?: Readonly<TombstoneMap>,
+): SliceChange<HabitsState> {
   switch (a.type) {
     case 'addHabit': {
       const name = a.name.trim()
-      if (!name) return state
+      if (!name) return { state }
       return {
-        ...state,
-        habits: [makeHabit({
-          name, color: a.color, targetPerWeek: a.targetPerWeek, reminderTime: a.reminderTime,
-          perDay: a.perDay, startDate: a.startDate, endDate: a.endDate, weekdays: a.weekdays,
-        }), ...state.habits],
+        state: {
+          ...state,
+          habits: [makeHabit({
+            name, color: a.color, targetPerWeek: a.targetPerWeek, reminderTime: a.reminderTime,
+            perDay: a.perDay, startDate: a.startDate, endDate: a.endDate, weekdays: a.weekdays,
+          }), ...state.habits],
+        },
       }
     }
     case 'updateHabit':
-      return { ...state, habits: state.habits.map((h) => (h.id === a.id ? touch({ ...h, ...a.patch }) : h)) }
-    case 'deleteHabit':
-      // تیک‌ها و ضربه‌ها نگه داشته می‌شوند؛ خود رکوردِ deleted با updatedAt مانع زنده‌شدن عادت است
-      return { ...state, habits: state.habits.map((h) => (h.id === a.id ? touch({ ...h, deleted: true }) : h)) }
+      return { state: { ...state, habits: state.habits.map((h) => (h.id === a.id ? touch({ ...h, ...a.patch }) : h)) } }
+    case 'deleteHabit': {
+      if (!state.habits.some((h) => h.id === a.id)) return { state }
+      return {
+        state: {
+          habits: state.habits.filter((h) => h.id !== a.id),
+          habitChecks: withoutKey(state.habitChecks, a.id),
+          habitUndone: withoutKey(state.habitUndone, a.id),
+          habitEvents: withoutKey(state.habitEvents, a.id),
+        },
+        tombstones: { [tombstoneKey('habit', a.id)]: now() },
+      }
+    }
     case 'toggleHabit': {
+      const deletedAt = tombstones?.[tombstoneKey('habit', a.id)] ?? 0
+      const ts = Math.max(now(), deletedAt + 1)
       const prev: HabitChecks = state.habitChecks[a.id] ?? {}
       const undone: HabitChecks = state.habitUndone[a.id] ?? {}
       const next: HabitChecks = { ...prev }
       const nextUndone: HabitChecks = { ...undone }
       if (isChecked(prev, a.day)) {
         delete next[a.day]
-        nextUndone[a.day] = now()
+        nextUndone[a.day] = ts
       } else {
-        next[a.day] = now()
+        next[a.day] = ts
         delete nextUndone[a.day]
       }
-      return { ...state, habitChecks: { ...state.habitChecks, [a.id]: next }, habitUndone: { ...state.habitUndone, [a.id]: nextUndone } }
+      return {
+        state: {
+          ...state,
+          habitChecks: { ...state.habitChecks, [a.id]: next },
+          habitUndone: { ...state.habitUndone, [a.id]: nextUndone },
+        },
+      }
     }
     case 'logHabit': {
       const habit = state.habits.find((h) => h.id === a.id)
-      if (!habit) return state
+      if (!habit) return { state }
+      const deletedAt = tombstones?.[tombstoneKey('habit', a.id)] ?? 0
+      const ts = Math.max(now(), deletedAt + 1)
       const prev: HabitEvents = state.habitEvents[a.id] ?? {}
       const next: HabitEvents = { ...prev }
-      next[a.day] = addEvent(next[a.day], now(), a.delta, dailyTarget(habit))
-      return { ...state, habitEvents: { ...state.habitEvents, [a.id]: next } }
+      next[a.day] = addEvent(next[a.day], ts, a.delta, dailyTarget(habit))
+      return { state: { ...state, habitEvents: { ...state.habitEvents, [a.id]: next } } }
     }
   }
 }
@@ -71,11 +118,16 @@ export function mergeHabitChecks(
   return { checked: checkedOut, undone: undoneOut }
 }
 
-/** اجتماع رویدادهای ضربه‌ها: هر رویداد با « لحظه + دلتا » یکتاست */
-export function mergeEvents(a: HabitEvents[string] = [], b: HabitEvents[string] = []): HabitEvents[string] {
+/** اجتماع رویدادهای ضربه‌ها: هر رویداد با « لحظه + دلتا » یکتاست؛ رویدادهای <= resetAt حذف می‌شوند */
+export function mergeEvents(
+  a: HabitEvents[string] = [],
+  b: HabitEvents[string] = [],
+  resetAt = 0,
+): HabitEvents[string] {
   const seen = new Set<string>()
   const out: HabitEvents[string] = []
   for (const e of [...a, ...b]) {
+    if (resetAt > 0 && e.at <= resetAt) continue
     const key = `${e.at}:${e.delta}`
     if (seen.has(key)) continue
     seen.add(key)
@@ -84,7 +136,19 @@ export function mergeEvents(a: HabitEvents[string] = [], b: HabitEvents[string] 
   return out.sort((x, y) => x.at - y.at)
 }
 
-export function mergeHabitsSlice(local: HabitsState, remote: HabitsState): HabitsState {
+export function mergeHabitsSlice(
+  local: HabitsState,
+  remote: HabitsState,
+  options: SliceMergeOptions = {},
+): { state: HabitsState; revivedKeys: string[] } {
+  const resetAt = options.resetAt ?? 0
+  const mergedHabits = mergeLiveRecords<Habit>(local.habits, remote.habits, {
+    type: 'habit',
+    tombstones: options.tombstones,
+    resetAt,
+  })
+  const aliveIds = new Set(mergedHabits.records.map((h) => h.id))
+
   const habitChecks: Record<string, HabitChecks> = {}
   const habitUndone: Record<string, HabitChecks> = {}
   for (const id of new Set([
@@ -92,29 +156,36 @@ export function mergeHabitsSlice(local: HabitsState, remote: HabitsState): Habit
     ...Object.keys(local.habitUndone), ...Object.keys(remote.habitUndone),
   ])) {
     const m = mergeHabitChecks(local.habitChecks[id], local.habitUndone[id], remote.habitChecks[id], remote.habitUndone[id])
-    habitChecks[id] = m.checked
-    habitUndone[id] = m.undone
+    if (aliveIds.has(id)) {
+      habitChecks[id] = m.checked
+      habitUndone[id] = m.undone
+    } else if (resetAt > 0 && Object.values(m.undone).some((ts) => ts > resetAt)) {
+      // نگه‌داشتن برچسب حذفِ پس از reset فقط برای جلوگیری از زنده‌شدن تیک آفلاین؛ بدون نگه‌داشتن تیک‌های قدیمی
+      habitUndone[id] = Object.fromEntries(Object.entries(m.undone).filter(([, ts]) => ts > resetAt))
+    }
   }
 
+  // فقط رویدادهای عادت‌های زنده نگه داشته می‌شوند تا حجم state بی‌جهت رشد نکند
   const habitEvents: Record<string, HabitEvents> = {}
-  for (const id of new Set([...Object.keys(local.habitEvents), ...Object.keys(remote.habitEvents)])) {
+  for (const id of aliveIds) {
     const ha = local.habitEvents[id] ?? {}
     const hb = remote.habitEvents[id] ?? {}
     const merged: HabitEvents = {}
-    for (const day of new Set([...Object.keys(ha), ...Object.keys(hb)])) merged[day] = mergeEvents(ha[day], hb[day])
-    habitEvents[id] = merged
+    for (const day of new Set([...Object.keys(ha), ...Object.keys(hb)])) {
+      const evs = mergeEvents(ha[day], hb[day], resetAt)
+      if (evs.length > 0) merged[day] = evs
+    }
+    if (Object.keys(merged).length > 0) habitEvents[id] = merged
   }
 
   return {
-    habits: [...local.habits, ...remote.habits].reduce<Habit[]>((acc, h) => {
-      const idx = acc.findIndex((x) => x.id === h.id)
-      if (idx === -1) acc.push(h)
-      else if (h.updatedAt >= acc[idx].updatedAt) acc[idx] = h
-      return acc
-    }, []),
-    habitChecks,
-    habitUndone,
-    habitEvents,
+    state: {
+      habits: mergedHabits.records,
+      habitChecks,
+      habitUndone,
+      habitEvents,
+    },
+    revivedKeys: mergedHabits.revivedKeys,
   }
 }
 

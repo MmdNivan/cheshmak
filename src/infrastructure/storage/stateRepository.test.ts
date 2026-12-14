@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { SchemaVersionError } from '../../core/errors'
 import type { ConfigStore, KeyValueStore } from '../../core/ports/storage'
+import { migrateAppState } from './migrations'
 import { createStateRepository } from './stateRepository'
 
 function memoryStores() {
@@ -26,6 +28,7 @@ describe('createStateRepository', () => {
       fallback: () => ({ value: 42 }),
     })
     expect(await repo.load()).toEqual({ value: 42 })
+    expect(repo.isReadOnly).toBe(false)
   })
 
   it('falls back to backup store if primary kv has no data', async () => {
@@ -50,31 +53,64 @@ describe('createStateRepository', () => {
     expect(config.get('state:corrupt')).toBe('{broken json')
   })
 
-  it('saves pre-migration backup and persists migrated state', async () => {
+  it('saves pre-migration backup and persists v1 -> v2 migrated state', async () => {
     const { kv, config, kvMap } = memoryStores()
-    const rawV1 = JSON.stringify({ schemaVersion: 1, value: 10 })
+    const rawV1 = JSON.stringify({
+      schemaVersion: 1,
+      lists: [{ id: 'inbox', name: 'پیش‌فرض', color: '#8d8d8d', sortOrder: 0, createdAt: 1, updatedAt: 1, deleted: false }],
+      tasks: [{ id: 't1', title: 'قدیمی', listId: 'inbox', updatedAt: 500, deleted: true }],
+      habits: [],
+      occasions: [{ id: 'e1', title: 'تولد', date: '1385-06-22', repeatYear: true, createdAt: 1, updatedAt: 1, deleted: false }],
+    })
     await kv.set('state', rawV1)
     const repo = createStateRepository(kv, config, {
-      migrate: (raw) => ({ data: { ...(raw as Record<string, unknown>), schemaVersion: 2, doubled: 20 }, migrated: true }),
-      parse: (raw) => ({ schemaVersion: Number(raw.schemaVersion), doubled: Number(raw.doubled) }),
-      fallback: () => ({ schemaVersion: 2, doubled: 0 }),
+      parse: (raw) => ({
+        schemaVersion: Number(raw.schemaVersion),
+        events: (raw.events as { id: string }[]) ?? [],
+        tombstones: (raw.tombstones as Record<string, number>) ?? {},
+      }),
+      fallback: () => ({ schemaVersion: 2, events: [], tombstones: {} }),
     })
-    expect(await repo.load()).toEqual({ schemaVersion: 2, doubled: 20 })
+    const loaded = await repo.load()
+    expect(loaded.schemaVersion).toBe(2)
+    expect(loaded.events.map((e) => e.id)).toEqual(['e1'])
+    expect(loaded.tombstones).toEqual({ 'task:t1': 500 })
     expect(config.get('cheshmak:backup:pre-migration')).toBe(rawV1)
-    expect(JSON.parse(kvMap.get('state')!)).toEqual({ schemaVersion: 2, doubled: 20 })
+    const persisted = JSON.parse(kvMap.get('state')!)
+    expect(persisted.schemaVersion).toBe(2)
+    expect('occasions' in persisted).toBe(false)
+    expect(persisted.tombstones).toEqual({ 'task:t1': 500 })
   })
 
-  it('refuses to overwrite newer schemaVersion data and preserves raw copy', async () => {
-    const { kv, config, kvMap } = memoryStores()
-    const rawFuture = JSON.stringify({ schemaVersion: 9, value: 99 })
+  it('locks repository as read-only on SchemaVersionError so newer local data is never overwritten', async () => {
+    const { kv, config, kvMap, cfgMap } = memoryStores()
+    const rawFuture = JSON.stringify({ schemaVersion: 9, tasks: [{ id: 'keep' }] })
     await kv.set('state', rawFuture)
     const repo = createStateRepository(kv, config, {
-      parse: (raw) => ({ schemaVersion: Number(raw.schemaVersion), doubled: Number(raw.doubled ?? 0) }),
-      fallback: () => ({ schemaVersion: 1, doubled: 0 }),
+      parse: (raw) => ({ schemaVersion: Number(raw.schemaVersion), value: Number(raw.value ?? 0) }),
+      fallback: () => ({ schemaVersion: 2, value: 0 }),
     })
-    expect(await repo.load()).toEqual({ schemaVersion: 1, doubled: 0 })
-    expect(repo.lastLoadError).toBeInstanceOf(Error)
-    expect(config.get('state:corrupt')).toBe(rawFuture)
+
+    const loaded = await repo.load()
+    expect(loaded).toEqual({ schemaVersion: 2, value: 0 })
+    expect(repo.lastLoadError).toBeInstanceOf(SchemaVersionError)
+    expect(repo.isReadOnly).toBe(true)
     expect(kvMap.get('state')).toBe(rawFuture)
+
+    // تلاش برای ذخیره روی مخزن قفل‌شده باید نادیده گرفته شود و داده‌ی نسخه‌ی جدیدتر را خراب نکند
+    await repo.save({ schemaVersion: 2, value: 123 })
+    expect(kvMap.get('state')).toBe(rawFuture)
+    expect(cfgMap.get('cheshmak:backup')).toBeUndefined()
+  })
+
+  it('default migrateAppState upgrades v1 state automatically', async () => {
+    const { kv, config } = memoryStores()
+    await kv.set('state', JSON.stringify({ schemaVersion: 1, tasks: [], occasions: [] }))
+    const repo = createStateRepository(kv, config, {
+      migrate: migrateAppState,
+      parse: (raw) => ({ schemaVersion: Number(raw.schemaVersion) }),
+      fallback: () => ({ schemaVersion: 0 }),
+    })
+    expect(await repo.load()).toEqual({ schemaVersion: 2 })
   })
 })

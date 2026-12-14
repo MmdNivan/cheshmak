@@ -2,8 +2,8 @@
 
 import { MigrationError, SchemaVersionError } from '../core/errors'
 import type { BackupPort } from '../core/ports/backup'
+import type { ConfigStore } from '../core/ports/storage'
 import type { LoggerPort } from '../core/ports/logger'
-import type { StateRepository } from '../core/ports/storage'
 
 export type RestoreResult =
   | { ok: true }
@@ -16,7 +16,9 @@ export interface BackupService<TState> {
 
 export interface BackupServiceDeps<TState> {
   backup: BackupPort
-  repository: StateRepository<TState>
+  config?: ConfigStore
+  preRestoreKey?: string
+  getCurrentState?: () => TState
   parseBackup(raw: unknown): TState
   applyState(state: TState): void
   flushSave(): Promise<void>
@@ -24,6 +26,8 @@ export interface BackupServiceDeps<TState> {
 }
 
 export function createBackupService<TState>(deps: BackupServiceDeps<TState>): BackupService<TState> {
+  const preRestoreKey = deps.preRestoreKey ?? 'cheshmak:backup:pre-restore'
+
   return {
     async exportBackup(state: TState): Promise<void> {
       const filename = `cheshmak-backup-${new Date().toISOString().slice(0, 10)}.json`
@@ -36,7 +40,13 @@ export function createBackupService<TState>(deps: BackupServiceDeps<TState>): Ba
         if (text === null) return { ok: false, message: '' }
         const raw: unknown = JSON.parse(text)
         const state = deps.parseBackup(raw)
-        await deps.repository.save(state)
+        if (deps.config && deps.getCurrentState) {
+          try {
+            deps.config.set(preRestoreKey, JSON.stringify(deps.getCurrentState()))
+          } catch (e) {
+            deps.logger?.warn('ذخیره‌ی کپی پیش از بازیابی شکست خورد', e)
+          }
+        }
         deps.applyState(state)
         await deps.flushSave()
         return { ok: true }

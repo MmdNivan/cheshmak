@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { AuthError, ConflictError, NotFoundError, SchemaVersionError, UnprocessableError } from '../../core/errors'
-import { createMigrator } from '../storage/migrations'
+import { AuthError, ConflictError, NotFoundError, RateLimitError, SchemaVersionError, UnprocessableError } from '../../core/errors'
+import { createMigrator, migrateAppState } from '../storage/migrations'
 import type { MigrationStep } from '../storage/migrations'
 import { describeError, runSync, type SyncCodec } from './syncRunner'
 
@@ -175,6 +175,40 @@ describe('runSync', () => {
     expect(out).toMatchObject({ kind: 'failed', message: 'توکن یا دسترسی به ریپو درست نیست' })
   })
 
+  it('upgrades legacy v1 remote file with occasions and deleted records via migrateAppState', async () => {
+    const remote = fakeRemote({
+      schemaVersion: 1,
+      tasks: [{ id: 't1', title: 'حذف‌شده', updatedAt: 500, deleted: true }],
+      occasions: [{ id: 'e1', title: 'تولد', updatedAt: 100, deleted: false }],
+    })
+    const written: string[] = []
+    const out = await runSync({
+      codec: {
+        migrate: migrateAppState,
+        normalize: (raw) => ({
+          schemaVersion: Number(raw.schemaVersion),
+          items: [
+            ...((raw.tasks as FakeState['items']) ?? []),
+            ...((raw.events as FakeState['items']) ?? []),
+          ],
+        }),
+        merge: (local, rem) => ({ schemaVersion: 2, items: [...local.items, ...rem.items] }),
+        sameData: () => false,
+      },
+      getLocal: () => ({ schemaVersion: 2, items: [] }),
+      apply: () => {},
+      read: remote.read,
+      write: async (json) => {
+        written.push(json)
+        return { sha: 'v2' }
+      },
+    })
+    expect(out.kind).toBe('pushed')
+    const pushed = JSON.parse(written[0]) as { schemaVersion: number; items: { id: string; deleted?: boolean }[] }
+    expect(pushed.schemaVersion).toBe(2)
+    expect(pushed.items.map((x) => x.id)).toEqual(['e1'])
+  })
+
   it('does not let a deletion on one device revive an older item on the other', async () => {
     let local: FakeState = { schemaVersion: 1, items: [item('x', 100)] }
     const remote = fakeRemote({ schemaVersion: 1, items: [item('x', 900, { deleted: true })] })
@@ -188,6 +222,8 @@ describe('describeError', () => {
     expect(describeError(new ConflictError())).toMatch(/عوض شد/)
     expect(describeError(new NotFoundError())).toMatch(/نیست/)
     expect(describeError(new UnprocessableError('حجم زیاد'))).toBe('حجم زیاد')
+    expect(describeError(new AuthError('توکن منقضی است'))).toBe('توکن منقضی است')
+    expect(describeError(new RateLimitError())).toMatch(/محدودیت/)
     expect(describeError(new SchemaVersionError(2, 1))).toMatch(/جدیدتر/)
     expect(describeError(new TypeError('Failed to fetch'))).toMatch(/اینترنت/)
     expect(describeError(new SyntaxError('bad'))).toMatch(/معتبر/)

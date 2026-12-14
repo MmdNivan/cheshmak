@@ -5,8 +5,8 @@ import { createReminderService } from '../application/reminderService'
 import { createStore } from '../application/state/appStore'
 import { createStatePersistence } from '../application/state/statePersistence'
 import { createSyncService } from '../application/syncService'
-import { AuthError, NotFoundError } from '../core/errors'
-import { pull, push, type GithubConfig } from '../infrastructure/sync/github/githubClient'
+import { AuthError, NotFoundError, RateLimitError } from '../core/errors'
+import { checkRepo, pull, push, type GithubConfig } from '../infrastructure/sync/github/githubClient'
 import { describeError, runSync } from '../infrastructure/sync/syncRunner'
 import { migrateAppState } from '../infrastructure/storage/migrations'
 import { createStateRepository } from '../infrastructure/storage/stateRepository'
@@ -32,12 +32,14 @@ const repository = createStateRepository<AppState>(platform.storage, platform.co
 
 const persistence = createStatePersistence<AppState>(store, repository, platform.logger)
 
+let applyingSync = false
+
 function dispatch(action: AppAction): void {
   const prev = store.getState()
   const next = rootReducer(prev, action)
   if (next === prev) return
   store.setState(next)
-  persistence.scheduleSave()
+  if (!applyingSync) persistence.scheduleSave()
 }
 
 export function getGithubConfig(): GithubConfig | null {
@@ -57,16 +59,18 @@ export function saveGithubConfig(c: GithubConfig | null): void {
   else platform.config.remove(GITHUB_CONFIG_KEY)
 }
 
-export type GithubTestResult = 'ok' | 'empty' | 'auth' | 'error'
+export type GithubTestResult = 'ok' | 'empty' | 'auth' | 'rate' | 'error'
 
-/** بررسی اتصال بدون نوشتن */
+/** بررسی اتصال بدون نوشتن: اول وجود ریپو و دسترسی، سپس وجود فایل داده */
 export async function testGithubConnection(c: GithubConfig): Promise<GithubTestResult> {
   try {
+    await checkRepo(c)
     await pull(c)
     return 'ok'
   } catch (e) {
     if (e instanceof NotFoundError) return 'empty'
     if (e instanceof AuthError) return 'auth'
+    if (e instanceof RateLimitError) return 'rate'
     return 'error'
   }
 }
@@ -78,9 +82,13 @@ const syncService = createSyncService<AppState>({
   configKey: GITHUB_CONFIG_KEY,
   getState: store.getState,
   subscribeState: store.subscribe,
+  isApplyingSync: () => applyingSync,
   hasPendingSave: persistence.hasPendingSave,
   flushSave: persistence.flushSave,
   runSync: async () => {
+    if (repository.isReadOnly) {
+      return { kind: 'failed', message: 'نسخه‌ی داده‌ی محلی جدیدتر از این برنامه است؛ ابتدا برنامه را به‌روزرسانی کن' }
+    }
     const cfg = getGithubConfig()
     if (!cfg) return { kind: 'failed', message: 'گیت‌هاب تنظیم نشده' }
     await persistence.flushSave()
@@ -93,8 +101,13 @@ const syncService = createSyncService<AppState>({
       },
       getLocal: store.getState,
       apply: (next) => {
-        store.setState(next)
-        persistence.scheduleSave()
+        applyingSync = true
+        try {
+          store.setState(next)
+          persistence.scheduleSave()
+        } finally {
+          applyingSync = false
+        }
       },
       read: () => pull(cfg),
       write: (json, sha) => push(cfg, json, sha, `sync: ${new Date().toISOString()}`),
@@ -114,7 +127,8 @@ const reminderService = createReminderService<AppState>({
 
 const backupService = createBackupService<AppState>({
   backup: platform.backup,
-  repository,
+  config: platform.config,
+  getCurrentState: store.getState,
   parseBackup: (raw) => {
     const { data } = migrateAppState(raw)
     if (!Array.isArray(data.tasks)) throw new Error('bad file')
@@ -128,6 +142,7 @@ const backupService = createBackupService<AppState>({
 export const appRuntime = {
   platform,
   store,
+  repository,
   persistence,
   syncService,
   reminderService,

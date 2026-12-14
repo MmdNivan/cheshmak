@@ -1,6 +1,7 @@
 // ─── سرویس همگام‌سازی خودکار ( مستقل از React و جزئیات GitHub/DOM ) ────────────
-// زمان‌بندی: هنگام شروع، بعد از تغییرات محلی ( حداکثر هر ۶۰ ثانیه )،
-// هنگام اتصال دوباره به اینترنت و هنگام بازگشت اپ به پیش‌زمینه.
+// الگوی single-flight با صفِ دورِ بعدی ( trailing rerun ):
+// اگر حین اجرای sync تغییری رخ دهد یا درخواست تازه‌ای برسد، هم‌زمان sync دوم
+// اجرا نمی‌شود و به‌جایش بلافاصله پس از پایان sync فعلی یک دور تکمیلی زمان‌بندی می‌شود.
 
 import type { LifecyclePort } from '../core/ports/lifecycle'
 import type { LoggerPort } from '../core/ports/logger'
@@ -31,8 +32,12 @@ export interface SyncServiceDeps<TState> {
   logger: LoggerPort
   configKey?: string
   minIntervalMs?: number
+  /** فاصله‌ی بررسی مجدد وقتی ذخیره‌ی محلی هنوز در جریان است */
+  retryDelayMs?: number
   getState(): TState
   subscribeState(listener: () => void): () => void
+  /** آیا تغییر فعلی store ناشی از apply کردن نتیجه‌ی همین sync است؟ */
+  isApplyingSync?: () => boolean
   hasPendingSave(): boolean
   flushSave(): Promise<void>
   runSync(): Promise<SyncOutcome>
@@ -41,6 +46,7 @@ export interface SyncServiceDeps<TState> {
 export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncService {
   const configKey = deps.configKey ?? 'cheshmak:github'
   const minIntervalMs = deps.minIntervalMs ?? 60_000
+  const retryDelayMs = deps.retryDelayMs ?? 500
 
   let snap: SyncSnapshot = { status: 'idle', message: '', lastSyncAt: 0 }
   const listeners = new Set<() => void>()
@@ -61,13 +67,11 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
     }
   }
 
-  let busy = false
+  let inFlight: Promise<{ ok: boolean; message: string }> | null = null
+  let rerunRequested = false
+  let onSettled: (() => void) | null = null
 
-  const syncNow = async (options: { silent?: boolean } = {}): Promise<{ ok: boolean; message: string }> => {
-    if (!hasConfig()) return { ok: false, message: 'گیت‌هاب تنظیم نشده' }
-    if (busy) return { ok: false, message: 'همگام‌سازی در جریان است' }
-
-    busy = true
+  const execute = async (options: { silent?: boolean }): Promise<{ ok: boolean; message: string }> => {
     setSnap({ status: 'syncing', message: '' })
     try {
       const outcome = await deps.runSync()
@@ -85,8 +89,23 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
       if (!options.silent) deps.logger.warn('همگام‌سازی ناموفق بود', e)
       return { ok: false, message }
     } finally {
-      busy = false
+      inFlight = null
+      if (rerunRequested) {
+        rerunRequested = false
+        onSettled?.()
+      }
     }
+  }
+
+  const syncNow = (options: { silent?: boolean } = {}): Promise<{ ok: boolean; message: string }> => {
+    if (!hasConfig()) return Promise.resolve({ ok: false, message: 'گیت‌هاب تنظیم نشده' })
+    if (inFlight) {
+      rerunRequested = true
+      return inFlight
+    }
+    rerunRequested = false
+    inFlight = execute(options)
+    return inFlight
   }
 
   return {
@@ -97,7 +116,7 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
         listeners.delete(listener)
       }
     },
-    isSyncing: () => busy,
+    isSyncing: () => inFlight !== null,
     syncNow,
 
     startAutoSync() {
@@ -105,20 +124,36 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
       let timer: ReturnType<typeof setTimeout> | undefined
       let last = 0
       let disposed = false
+      let dirty = false
 
-      const schedule = (reason: 'startup' | 'change' | 'online' | 'foreground') => {
+      const schedule = (reason: 'startup' | 'change' | 'online' | 'foreground' | 'rerun') => {
         if (disposed) return
+        if (reason === 'change' || reason === 'rerun') dirty = true
         clearTimeout(timer)
-        const wait = reason === 'change' ? Math.max(0, minIntervalMs - (Date.now() - last)) : 0
+        const wait = reason === 'change' || reason === 'rerun'
+          ? Math.max(retryDelayMs, minIntervalMs - (Date.now() - last))
+          : 0
         timer = setTimeout(() => {
           if (disposed) return
-          if (deps.hasPendingSave() || busy) {
-            schedule(reason)
+          if (inFlight) {
+            rerunRequested = true
             return
           }
+          if (deps.hasPendingSave()) {
+            // به‌جای چرخه‌ی فشرده‌ی صفر میلی‌ثانیه، با وقفه‌ی کوتاه منتظر اتمام ذخیره می‌مانیم
+            timer = setTimeout(() => schedule('rerun'), retryDelayMs)
+            return
+          }
+          dirty = false
           last = Date.now()
           void syncNow({ silent: reason === 'startup' })
         }, wait)
+      }
+
+      onSettled = () => {
+        if (!disposed && (dirty || deps.hasPendingSave())) {
+          schedule('rerun')
+        }
       }
 
       // همگام‌سازی اولیه بدون صدازدن sync اضافه بعد از apply
@@ -126,8 +161,14 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
       void syncNow({ silent: true })
 
       const unsubState = deps.subscribeState(() => {
-        // تغییرات ناشی از خود sync یا بازیابی، sync جدید زمان‌بندی نمی‌کنند
-        if (!busy) schedule('change')
+        if (deps.isApplyingSync?.()) return
+        // تغییرات کاربر حین sync پرچم dirty را روشن می‌کند تا پس از اتمام، دور بعدی اجرا شود
+        if (inFlight) {
+          dirty = true
+          rerunRequested = true
+          return
+        }
+        schedule('change')
       })
       const unsubOnline = deps.lifecycle.onOnline(() => schedule('online'))
       const unsubFg = deps.lifecycle.onForeground(() => {
@@ -136,6 +177,9 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
 
       return () => {
         disposed = true
+        onSettled = null
+        rerunRequested = false
+        dirty = false
         clearTimeout(timer)
         unsubState()
         unsubOnline()

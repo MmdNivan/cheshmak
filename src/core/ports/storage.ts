@@ -21,6 +21,8 @@ export interface ConfigStore {
 export interface StateRepository<TState = unknown> {
   load(): Promise<TState>
   save(state: TState): Promise<void>
-  /** آخرین خطای نرم هنگام بارگذاری ( مثل خراب بودن JSON ) برای ثبت در لاگر */
+  /** آخرین خطای نرم هنگام بارگذاری ( مثل خراب بودن JSON یا نسخه‌ی جدیدتر ) برای ثبت در لاگر */
   readonly lastLoadError?: unknown
+  /** اگر داده‌ی محلی از نسخه‌ی برنامه جدیدتر باشد، نوشتن مسدود می‌شود تا داده تخریب نشود */
+  readonly isReadOnly?: boolean
 }

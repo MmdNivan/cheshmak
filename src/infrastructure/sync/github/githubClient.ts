@@ -2,7 +2,7 @@
 // همه‌ی داده یک فایل JSON در یک ریپوی خصوصی است. نوشتن با sha انجام می‌شود تا
 // تغییر دستگاه دیگر بی‌صدا بازنویسی نشود.
 
-import { AuthError, ConflictError, NotFoundError, UnprocessableError } from '../../../core/errors'
+import { AuthError, ConflictError, NotFoundError, RateLimitError, UnprocessableError } from '../../../core/errors'
 
 export interface GithubConfig {
   owner: string
@@ -40,6 +40,48 @@ async function request(c: GithubConfig, endpoint: string, init: RequestInit = {}
   })
 }
 
+async function readErrorBody(res: Response): Promise<{ message?: string }> {
+  try {
+    const data = (await res.json()) as { message?: unknown }
+    return typeof data.message === 'string' ? { message: data.message } : {}
+  } catch {
+    return {}
+  }
+}
+
+function parseRateLimitReset(res: Response): number | undefined {
+  const raw = res.headers.get('X-RateLimit-Reset')
+  if (!raw) return undefined
+  const sec = Number(raw)
+  return Number.isFinite(sec) && sec > 0 ? sec * 1000 : undefined
+}
+
+/** نگاشت خطاهای مشترک GitHub با تفکیک 401، 403 دسترسی، 403 محدودیت درخواست و 422 */
+async function throwForStatus(res: Response, context: 'repo' | 'pull' | 'push'): Promise<never> {
+  const body = await readErrorBody(res)
+  const msg = body.message
+
+  if (res.status === 401) {
+    throw new AuthError('توکن گیت‌هاب نامعتبر یا منقضی است')
+  }
+  if (res.status === 429 || (res.status === 403 && (res.headers.get('X-RateLimit-Remaining') === '0' || (msg && /rate limit/i.test(msg))))) {
+    throw new RateLimitError(undefined, parseRateLimitReset(res))
+  }
+  if (res.status === 403) {
+    throw new AuthError('دسترسی توکن به این ریپو یا فایل کافی نیست')
+  }
+  if (res.status === 404) {
+    throw new NotFoundError(context === 'repo' ? 'ریپو پیدا نشد یا توکن به آن دسترسی ندارد' : undefined)
+  }
+  if (res.status === 409) {
+    throw new ConflictError()
+  }
+  if (res.status === 422) {
+    throw new UnprocessableError(msg ? `GitHub: ${msg}` : undefined)
+  }
+  throw new Error(msg ? `GitHub: ${msg}` : `GitHub: HTTP ${res.status}`)
+}
+
 /** base64 ( با یا بدون خط جدید ) → متن UTF-8 */
 export function fromBase64Utf8(b64: string): string {
   const clean = b64.replace(/\s/g, '')
@@ -56,14 +98,16 @@ export function toBase64Utf8(text: string): string {
   return btoa(bin)
 }
 
+/** بررسی وجود ریپو و معتبر بودن دسترسی ( برای رفع ابهام 404 در تست اتصال ) */
+export async function checkRepo(c: GithubConfig): Promise<void> {
+  const res = await request(c, '')
+  if (!res.ok) await throwForStatus(res, 'repo')
+}
+
 /** خواندن فایل داده؛ اگر نباشد NotFoundError */
 export async function pull(c: GithubConfig): Promise<RemoteFile> {
   const res = await request(c, `contents/${c.path}?ref=${encodeURIComponent(c.branch)}`)
-  if (res.status === 404) throw new NotFoundError()
-  if (res.status === 401 || res.status === 403) throw new AuthError()
-  if (res.status === 409) throw new ConflictError()
-  if (res.status === 422) throw new UnprocessableError()
-  if (!res.ok) throw new Error(`GitHub: HTTP ${res.status}`)
+  if (!res.ok) await throwForStatus(res, 'pull')
   const data = (await res.json()) as { content?: string; sha: string; encoding?: string }
   if (data.encoding === 'none' || !data.content) {
     throw new UnprocessableError('حجم فایل داده روی گیت‌هاب از حد مجاز API گذشته است')
@@ -82,16 +126,7 @@ export async function push(c: GithubConfig, content: string, sha: string | undef
       ...(sha ? { sha } : {}),
     }),
   })
-  if (res.status === 409) throw new ConflictError()
-  if (res.status === 401 || res.status === 403) throw new AuthError()
-  if (res.status === 422) {
-    const body = (await res.json().catch(() => ({}))) as { message?: string }
-    throw new UnprocessableError(body.message ? `GitHub: ${body.message}` : undefined)
-  }
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { message?: string }
-    throw new Error(body.message ? `GitHub: ${body.message}` : `GitHub: HTTP ${res.status}`)
-  }
+  if (!res.ok) await throwForStatus(res, 'push')
   const data = (await res.json()) as { content: { sha: string } }
   return { content, sha: data.content.sha }
 }

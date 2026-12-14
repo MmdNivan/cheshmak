@@ -30,7 +30,8 @@ export interface Habit {
   archived: boolean
   createdAt: number
   updatedAt: number
-  deleted: boolean
+  /** فقط برای سازگاری خواندن داده‌های قدیمی؛ در نسخه‌ی ۲ حذف واقعی با tombstone انجام می‌شود */
+  deleted?: boolean
 }
 
 /**
