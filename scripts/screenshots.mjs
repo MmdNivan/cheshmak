@@ -71,7 +71,7 @@ const state = {
   habitChecks: {},
   habitEvents: {},
   habitUndone: {},
-  occasions: [
+  events: [
     { id: uid(), title: 'تولد داداش', date: plus(9), repeatYear: true, type: 'birthday', note: 'کادو یادت نره!', createdAt: t, updatedAt: t, deleted: false },
     { id: uid(), title: 'سالگرد ازدواج مامان‌بابا', date: plus(3), repeatYear: true, type: 'anniversary', createdAt: t, updatedAt: t, deleted: false },
     { id: uid(), title: 'امتحان پایانی شبکه‌ها', date: plus(14), repeatYear: false, type: 'countdown', note: 'درس خوندن شروع کن 😅', createdAt: t, updatedAt: t, deleted: false },
@@ -157,8 +157,8 @@ await shot('calendar', 'calendar')
 // ۳) عادت‌ها
 await shot('habits', 'habits')
 
-// 4) مناسبت‌ها
-await shot('occasions', 'occasions')
+// ۴) رویدادها
+await shot('events', 'events')
 
 // ۵) لیست‌ها
 await shot('lists', 'lists')

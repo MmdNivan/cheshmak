@@ -17,7 +17,6 @@ export interface BackupService<TState> {
 export interface BackupServiceDeps<TState> {
   backup: BackupPort
   repository: StateRepository<TState>
-  serializeBackup?: (state: TState) => unknown
   parseBackup(raw: unknown): TState
   applyState(state: TState): void
   flushSave(): Promise<void>
@@ -28,8 +27,7 @@ export function createBackupService<TState>(deps: BackupServiceDeps<TState>): Ba
   return {
     async exportBackup(state: TState): Promise<void> {
       const filename = `cheshmak-backup-${new Date().toISOString().slice(0, 10)}.json`
-      const payload = deps.serializeBackup ? deps.serializeBackup(state) : state
-      await deps.backup.exportText(filename, JSON.stringify(payload))
+      await deps.backup.exportText(filename, JSON.stringify(state))
     },
 
     async restoreBackup(): Promise<RestoreResult> {

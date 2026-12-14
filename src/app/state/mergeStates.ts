@@ -1,7 +1,6 @@
 // ─── ادغام و اعتبارسنجی AppState ریشه ─────────────────────────────────────────
-// نام فیچر در کد « events » است؛ هنگام خواندن، کلید قدیمی « occasions » هم پذیرفته
-// می‌شود و هنگام سریالایزشن در نسخه‌ی ۱ کلید « occasions » هم برای سازگاری با
-// نسخه‌های قدیمی‌تر نوشته می‌شود تا داده‌ی هیچ دستگاهی گم نشود.
+// کلید اصلی state.json و ذخیره‌سازی محلی « events » است؛ هنگام خواندن، کلید قدیمی
+// « occasions » هم در صورت وجود پذیرفته می‌شود.
 
 import { CURRENT_SCHEMA_VERSION } from '../../core/sync'
 import { mergeEventsSlice, type AppEvent } from '../../features/events/domain'
@@ -64,14 +63,5 @@ export function normalizeAppState(raw: Record<string, unknown>): AppState {
     habitUndone: (raw.habitUndone && typeof raw.habitUndone === 'object' ? raw.habitUndone : {}) as Record<string, HabitChecks>,
     events: rawEvents,
     settings: { ...defaultSettings(), ...(raw.settings && typeof raw.settings === 'object' ? (raw.settings as Partial<AppState['settings']>) : {}) },
-  }
-}
-
-/** سریالایز state برای ذخیره روی دیسک و گیت‌هاب ( بدون تکرار کلید؛ سازگار با نسخه‌ی ۱ ) */
-export function serializeAppState(state: AppState): Omit<AppState, 'events'> & { occasions: AppEvent[] } {
-  const { events, ...rest } = state
-  return {
-    ...rest,
-    occasions: events,
   }
 }

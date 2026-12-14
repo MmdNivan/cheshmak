@@ -11,7 +11,7 @@ import { describeError, runSync } from '../infrastructure/sync/syncRunner'
 import { migrateAppState } from '../infrastructure/storage/migrations'
 import { createStateRepository } from '../infrastructure/storage/stateRepository'
 import { createPlatform } from '../platform'
-import { mergeStates, normalizeAppState, sameData, serializeAppState } from './state/mergeStates'
+import { mergeStates, normalizeAppState, sameData } from './state/mergeStates'
 import { dueNow } from './state/reminders'
 import { emptyState, rootReducer } from './state/rootReducer'
 import type { AppAction, AppState } from './state/types'
@@ -26,7 +26,6 @@ const repository = createStateRepository<AppState>(platform.storage, platform.co
   storageKey: 'state',
   backupKey: 'cheshmak:backup',
   parse: normalizeAppState,
-  serialize: serializeAppState,
   fallback: emptyState,
   logger: platform.logger,
 })
@@ -98,10 +97,7 @@ const syncService = createSyncService<AppState>({
         persistence.scheduleSave()
       },
       read: () => pull(cfg),
-      write: async (json, sha) => {
-        const serialized = JSON.stringify(serializeAppState(JSON.parse(json) as AppState))
-        return push(cfg, serialized, sha, `sync: ${new Date().toISOString()}`)
-      },
+      write: (json, sha) => push(cfg, json, sha, `sync: ${new Date().toISOString()}`),
     })
   },
 })
@@ -119,7 +115,6 @@ const reminderService = createReminderService<AppState>({
 const backupService = createBackupService<AppState>({
   backup: platform.backup,
   repository,
-  serializeBackup: serializeAppState,
   parseBackup: (raw) => {
     const { data } = migrateAppState(raw)
     if (!Array.isArray(data.tasks)) throw new Error('bad file')

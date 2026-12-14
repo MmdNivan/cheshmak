@@ -19,8 +19,6 @@ export interface StateRepositoryOptions<TState> {
   migrate?: (raw: unknown) => { data: Record<string, unknown>; migrated: boolean }
   /** تبدیل رکورد مایگریت‌شده به AppState معتبر */
   parse: StateParser<TState>
-  /** تبدیل AppState به فرمت JSON قابل ذخیره ( اختیاری ) */
-  serialize?: (state: TState) => unknown
   /** مقدار پیش‌فرض وقتی هیچ داده‌ای وجود ندارد یا داده خراب است */
   fallback: () => TState
   logger?: LoggerPort
@@ -68,8 +66,7 @@ export function createStateRepository<TState>(
           // قبل از بازنویسی نسخه‌ی مایگریت‌شده، کپی خام قبلی را نگه می‌داریم
           config.set(`${backupKey}:pre-migration`, json)
           try {
-            const toStore = options.serialize ? options.serialize(state) : state
-            await kv.set(storageKey, JSON.stringify(toStore))
+            await kv.set(storageKey, JSON.stringify(state))
           } catch (e) {
             options.logger?.warn('ذخیره‌ی داده‌ی مایگریت‌شده شکست خورد', e)
           }
@@ -84,8 +81,7 @@ export function createStateRepository<TState>(
     },
 
     async save(state: TState): Promise<void> {
-      const payload = options.serialize ? options.serialize(state) : state
-      const json = JSON.stringify(payload)
+      const json = JSON.stringify(state)
       config.set(backupKey, json)
       try {
         await kv.set(storageKey, json)
