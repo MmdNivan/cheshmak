@@ -1,3 +1,4 @@
+import { Download, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { SchemaVersionError } from '../core/errors'
 import { UpdatePrompt } from '../shared/ui/UpdatePrompt'
@@ -5,10 +6,74 @@ import { appRuntime } from './bootstrap'
 import { readHashTab, TABS, writeHashTab, type Tab } from './navigation/routes'
 import { useAppState } from './state/hooks'
 
+function SchemaVersionBlock({ error }: { error: SchemaVersionError }) {
+  const [updateReady, setUpdateReady] = useState(false)
+  const [backupNote, setBackupNote] = useState<string | null>(null)
+  const [exporting, setExporting] = useState(false)
+
+  useEffect(() => {
+    return appRuntime.platform.updates.subscribeUpdateReady(() => setUpdateReady(true))
+  }, [])
+
+  const exportRaw = async () => {
+    setExporting(true)
+    setBackupNote(null)
+    try {
+      const raw = await appRuntime.repository.readRaw?.()
+      if (!raw) {
+        setBackupNote('متن خام داده روی دستگاه پیدا نشد.')
+      } else {
+        await appRuntime.backupService.exportRawBackup(raw, `v${error.foundVersion}`)
+        setBackupNote('کپی خام داده‌ها بدون تغییر ذخیره شد.')
+      }
+    } catch {
+      setBackupNote('پشتیبان‌گیری خام انجام نشد.')
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  return (
+    <div className="app" dir="rtl">
+      <main className="page" style={{ display: 'grid', placeItems: 'center', minHeight: '100dvh' }}>
+        <div className="card" style={{ maxWidth: 420, textAlign: 'center', padding: 24 }}>
+          <h2 style={{ marginTop: 0 }}>نیاز به به‌روزرسانی برنامه</h2>
+          <p style={{ color: 'var(--text-2)', fontSize: 14, lineHeight: 1.8 }}>
+            نسخه‌ی داده‌های ذخیره‌شده روی این دستگاه (نسخه‌ی {error.foundVersion}) جدیدتر از این نسخه‌ی برنامه (نسخه‌ی {error.supportedVersion}) است.
+            برای محافظت از داده‌ها هیچ تغییری روی آن‌ها نوشته نشده و به‌صورت خودکار بازنویسی نمی‌شوند.
+          </p>
+          <div className="row" style={{ justifyContent: 'center', flexWrap: 'wrap', marginTop: 16 }}>
+            {updateReady ? (
+              <button type="button" className="btn primary" onClick={() => void appRuntime.platform.updates.applyUpdate()}>
+                <RefreshCw size={16} /> به‌روزرسانی و بارگذاری مجدد
+              </button>
+            ) : (
+              <button type="button" className="btn primary" onClick={() => window.location.reload()}>
+                <RefreshCw size={16} /> بررسی مجدد
+              </button>
+            )}
+            <button type="button" className="btn" disabled={exporting} onClick={() => void exportRaw()}>
+              <Download size={16} /> پشتیبان‌گیری داده‌ی خام
+            </button>
+          </div>
+          {backupNote && (
+            <p style={{ color: 'var(--text-2)', fontSize: 13, marginTop: 12, marginBottom: 0 }}>{backupNote}</p>
+          )}
+          <p style={{ color: 'var(--text-3)', fontSize: 12, marginTop: 14, marginBottom: 0 }}>
+            اگر نسخه‌ی جدیدتر در دسترس نیست، می‌توانی با خیال راحت از برنامه خارج شوی؛ داده‌هایت دست‌نخورده می‌مانند.
+          </p>
+        </div>
+      </main>
+    </div>
+  )
+}
+
 export function App() {
   const [ready, setReady] = useState(() => appRuntime.store.isLoaded())
   const [tab, setTab] = useState<Tab>(readHashTab)
   const { settings } = useAppState()
+  const loadError = ready ? appRuntime.store.getLoadError() : undefined
+  const isSchemaBlocked = loadError instanceof SchemaVersionError
   const theme = settings.theme
 
   useEffect(() => {
@@ -35,8 +100,9 @@ export function App() {
   }, [])
 
   // دکمه‌ی Back در اندروید: اگر در تب دیگری هستیم به « امروز » برمی‌گردد
-  // فقط یک‌بار ثبت می‌شود تا همیشه زیر Sheetها و دیالوگ‌های باز در پشته‌ی LIFO باشد
+  // فقط یک‌بار ثبت می‌شود تا همیشه زیر Sheetها و دیالوگ‌های باز در پشته‌ی LIFO باشد؛ در خطای نسخه خروج پیش‌فرض سیستم آزاد است
   useEffect(() => {
+    if (isSchemaBlocked) return
     const goToday = () => {
       writeHashTab('today')
       setTab('today')
@@ -48,49 +114,37 @@ export function App() {
       }
       return false
     })
-  }, [])
+  }, [isSchemaBlocked])
 
-  // یادآورها: بعد از بارگذاری داده‌ها شروع می‌شود
+  // یادآورها: بعد از بارگذاری داده‌ها شروع می‌شود ( در قفل نسخه اجرا نمی‌شود )
   useEffect(() => {
-    if (!ready) return
+    if (!ready || isSchemaBlocked) return
     const stopReminders = appRuntime.reminderService.start()
     const stopToday = appRuntime.todayStore.start()
     return () => {
       stopReminders()
       stopToday()
     }
-  }, [ready])
+  }, [ready, isSchemaBlocked])
 
-  // همگام‌سازی خودکار با گیت‌هاب ( شروع، تغییر، آنلاین، پیش‌زمینه )
+  // همگام‌سازی خودکار با گیت‌هاب ( شروع، تغییر، آنلاین، پیش‌زمینه؛ در قفل نسخه متوقف است )
   useEffect(() => {
-    if (!ready) return
+    if (!ready || isSchemaBlocked) return
     return appRuntime.syncService.startAutoSync()
-  }, [ready])
+  }, [ready, isSchemaBlocked])
 
   // تخلیه‌ی ذخیره‌سازی محلی هنگام رفتن به پس‌زمینه ( best-effort؛ بدون sync شبکه‌ای در پس‌زمینه )
   useEffect(() => {
+    if (isSchemaBlocked) return
     return appRuntime.platform.lifecycle.onBackground(() => {
       void appRuntime.persistence.flushSave()
     })
-  }, [])
+  }, [isSchemaBlocked])
 
   if (!ready) return null
 
-  const loadError = appRuntime.store.getLoadError()
   if (loadError instanceof SchemaVersionError) {
-    return (
-      <div className="app" dir="rtl">
-        <main className="page" style={{ display: 'grid', placeItems: 'center', minHeight: '100dvh' }}>
-          <div className="card" style={{ maxWidth: 420, textAlign: 'center', padding: 24 }}>
-            <h2 style={{ marginTop: 0 }}>نیاز به به‌روزرسانی برنامه</h2>
-            <p style={{ color: 'var(--text-2)', fontSize: 14, lineHeight: 1.8 }}>
-              نسخه‌ی داده‌های ذخیره‌شده روی این دستگاه (نسخه‌ی {loadError.foundVersion}) جدیدتر از این نسخه‌ی برنامه (نسخه‌ی {loadError.supportedVersion}) است.
-              برای محافظت از داده‌ها هیچ تغییری ذخیره نشده است؛ لطفاً برنامه را به‌روزرسانی کن.
-            </p>
-          </div>
-        </main>
-      </div>
-    )
+    return <SchemaVersionBlock error={loadError} />
   }
 
   const go = (id: Tab) => {

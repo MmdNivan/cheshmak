@@ -11,6 +11,8 @@ export type RestoreResult =
 
 export interface BackupService<TState> {
   exportBackup(state: TState): Promise<void>
+  /** خروجی متن خام بدون parse یا مهاجرت ( برای نجات داده در خطای SchemaVersionError ) */
+  exportRawBackup(rawContent: string, tag?: string): Promise<void>
   restoreBackup(): Promise<RestoreResult>
 }
 
@@ -33,6 +35,11 @@ export function createBackupService<TState>(deps: BackupServiceDeps<TState>): Ba
     async exportBackup(state: TState): Promise<void> {
       const filename = `cheshmak-backup-${new Date().toISOString().slice(0, 10)}.json`
       await deps.backup.exportText(filename, JSON.stringify(state))
+    },
+
+    async exportRawBackup(rawContent: string, tag = 'raw'): Promise<void> {
+      const filename = `cheshmak-backup-${tag}-${new Date().toISOString().slice(0, 10)}.json`
+      await deps.backup.exportText(filename, rawContent)
     },
 
     async restoreBackup(): Promise<RestoreResult> {

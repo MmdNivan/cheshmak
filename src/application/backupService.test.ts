@@ -100,4 +100,23 @@ describe('createBackupService', () => {
     if (!res.ok) expect(res.message).toMatch(/جدیدتر/)
     expect(state.schemaVersion).toBe(2)
   })
+
+  it('exports raw backup text unchanged without parsing or migrating', async () => {
+    const exported: Array<{ filename: string; content: string }> = []
+    const svc = createBackupService<TestState>({
+      backup: {
+        exportText: async (filename, content) => { exported.push({ filename, content }) },
+        importText: async () => null,
+      },
+      parseBackup,
+      applyState: () => {},
+      flushSave: async () => {},
+    })
+
+    const raw = '{"schemaVersion":9,"tasks":[{"id":"keep"}]}'
+    await svc.exportRawBackup(raw, 'v9')
+    expect(exported).toHaveLength(1)
+    expect(exported[0].filename).toMatch(/^cheshmak-backup-v9-.*\.json$/)
+    expect(exported[0].content).toBe(raw)
+  })
 })
