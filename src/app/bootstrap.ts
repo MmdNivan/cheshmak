@@ -13,7 +13,7 @@ import { migrateAppState } from '../infrastructure/storage/migrations'
 import { createStateRepository } from '../infrastructure/storage/stateRepository'
 import { createPlatform } from '../platform'
 import { mergeStates, normalizeAppState, sameData } from './state/mergeStates'
-import { dueNow } from './state/reminders'
+import { dueNow, upcoming } from './state/reminders'
 import { emptyState, rootReducer } from './state/rootReducer'
 import type { AppAction, AppState } from './state/types'
 
@@ -172,6 +172,7 @@ const reminderService = createReminderService<AppState>({
   getState: store.getState,
   subscribeState: store.subscribe,
   collectDue: dueNow,
+  collectUpcoming: (state, now) => upcoming(state, now),
   notifications: platform.notifications,
   config: platform.config,
   lifecycle: platform.lifecycle,

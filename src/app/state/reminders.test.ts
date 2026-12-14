@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { dueNow } from './reminders'
-import type { AppState } from './types'
 import type { Habit } from '../../features/habits/domain'
 import type { Task } from '../../features/tasks/domain'
+import { dueNow, upcoming } from './reminders'
+import type { AppState } from './types'
 
 // یکشنبه ۲۲ آذر ۱۴۰۵ = ۱۳ دسامبر ۲۰۲۶
 const day = '1405-09-22'
-const at = (h: number, m = 0) => new Date(2026, 11, 13, h, m, 0, 0)
+const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m, 0, 0)
 
 function task(p: Partial<Task>): Task {
   return { id: 't', title: 'T', listId: 'inbox', priority: 0, done: false, subtasks: [], createdAt: 0, updatedAt: 0, deleted: false, ...p }
@@ -39,11 +39,43 @@ describe('dueNow', () => {
       tasks: [task({ id: 'late', dueDate: day, dueTime: '09:30' })],
       habits: [habit({ reminderTime: '08:00' })],
     })
-    expect(dueNow(s, at(10)).map((d) => d.title)).toEqual(['H', 'T'])
+    expect(dueNow(s, at(13, 10)).map((d) => d.title)).toEqual(['H', 'T'])
   })
 
   it('excludes reminders older than MAX_LATE_MS (12h)', () => {
     const s = state({ tasks: [task({ dueDate: day, dueTime: '08:00' })] })
-    expect(dueNow(s, at(21, 0))).toEqual([])
+    expect(dueNow(s, at(13, 21, 0))).toEqual([])
+  })
+})
+
+describe('upcoming', () => {
+  it('collects future tasks and scheduled habits strictly within the 7-day window in chronological order', () => {
+    const s = state({
+      tasks: [
+        task({ id: 'past', title: 'گذشته', dueDate: day, dueTime: '08:00' }),
+        task({ id: 'tom', title: 'فردا', dueDate: '1405-09-23', dueTime: '10:00' }),
+        task({ id: 'done', title: 'انجام‌شده', dueDate: '1405-09-24', dueTime: '10:00', done: true }),
+        task({ id: 'far', title: 'دور', dueDate: '1405-10-05', dueTime: '10:00' }),
+      ],
+      habits: [
+        habit({ id: 'h1', name: 'ورزش', reminderTime: '07:30', weekdays: [3] }), // فقط سه‌شنبه‌ها ( ۲۴ آذر )
+        habit({ id: 'h2', name: 'آرشیو', reminderTime: '09:00', archived: true }),
+      ],
+    })
+
+    const list = upcoming(s, at(13, 9, 0), 7)
+    expect(list.map((x) => x.key)).toEqual([
+      `task:tom:1405-09-23`,
+      `habit:h1:1405-09-24`,
+    ])
+  })
+
+  it('skips today habit reminder once daily target is already met', () => {
+    const s = state({
+      habits: [habit({ id: 'h1', name: 'مطالعه', reminderTime: '20:00' })],
+      habitChecks: { h1: { [day]: 100 } },
+    })
+    const list = upcoming(s, at(13, 9, 0), 2)
+    expect(list.map((x) => x.key)).toEqual([`habit:h1:1405-09-23`])
   })
 })

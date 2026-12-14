@@ -1,18 +1,80 @@
 // ─── سرویس هماهنگی یادآورها ( مستقل از Web Notification / Capacitor ) ─────────
-// هر موعد فقط یک بار اطلاع داده می‌شود؛ کلیدهای ارسال‌شده در ConfigStore می‌مانند.
+// دو مسیر کاملاً مشخص دارد:
+// 1) وب ( supportsScheduling = false ): بررسی دوره‌ای dueNow و نمایش با show()
+// 2) اندروید ( supportsScheduling = true ): همگام‌سازی idempotent یادآورهای ۷ روز آینده
+//    با شناسه‌ی عددی مثبت ۳۱ بیتی و قطعی، تشخیص ویرایش، و لغو امن موارد قدیمی.
 
 import type { LifecyclePort } from '../core/ports/lifecycle'
 import type { LoggerPort } from '../core/ports/logger'
-import type { NotificationPort, ReminderItem } from '../core/ports/notifications'
+import type { NotificationPort, ReminderItem, ScheduledReminder } from '../core/ports/notifications'
 import type { ConfigStore } from '../core/ports/storage'
 
 const SENT_KEY = 'cheshmak:reminders:sent'
+const SCHEDULED_KEY = 'cheshmak:reminders:scheduled'
 const MAX_SENT_HISTORY = 500
+const MIN_NATIVE_ID = 1
+const MAX_NATIVE_ID = 0x7fffffff // حداکثر int مثبت ۳۱ بیتی برای Android PendingIntent
+
+/** هش قطعی FNV-1a روی کلید منطقی در بازه‌ی ۱..۲^۳۱-۱ ( بدون random و بدون شمارنده‌ی حافظه‌ای ) */
+export function hashReminderKey(key: string): number {
+  let h = 0x811c9dc5
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return ((h >>> 0) % MAX_NATIVE_ID) + MIN_NATIVE_ID
+}
+
+/**
+ * تخصیص شناسه‌ی عددی ۳۱ بیتی پایدار به کلیدهای منطقی با مدیریت قطعی برخوردها ( linear probing ).
+ * ورودی به ترتیب کلید مرتب می‌شود تا نتیجه مستقل از ترتیب آرایه باشد.
+ */
+export function assignStableIds(items: readonly ReminderItem[]): ScheduledReminder[] {
+  const sorted = [...items].sort((a, b) => a.key.localeCompare(b.key))
+  const used = new Set<number>()
+  return sorted.map((item) => {
+    let id = hashReminderKey(item.key)
+    while (used.has(id)) {
+      id = id >= MAX_NATIVE_ID ? MIN_NATIVE_ID : id + 1
+    }
+    used.add(id)
+    return { ...item, id }
+  })
+}
+
+interface StoredScheduleEntry {
+  id: number
+  sig: string
+}
+
+function signatureOf(item: ReminderItem): string {
+  return `${item.at}|${item.title}|${item.body}`
+}
+
+async function readScheduledMap(config: ConfigStore): Promise<Record<string, StoredScheduleEntry>> {
+  try {
+    const raw = await config.get(SCHEDULED_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, StoredScheduleEntry>
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+async function writeScheduledMap(
+  config: ConfigStore,
+  map: Record<string, StoredScheduleEntry>,
+): Promise<void> {
+  await config.set(SCHEDULED_KEY, JSON.stringify(map))
+}
 
 export interface ReminderService {
-  /** یک دور بررسی و ارسال یادآورهای جدید */
+  /** یک دور بررسی و ارسال یادآورهای جدید ( مسیر وب / بدون زمان‌بندی سیستم‌عامل ) */
   checkOnce(now?: Date): Promise<ReminderItem[]>
-  /** شروع بررسی دوره‌ای هنگام باز بودن اپ + بررسی هنگام بازگشت به پیش‌زمینه */
+  /** همگام‌سازی idempotent یادآورهای پیش‌رو با سیستم‌عامل ( مسیر اندروید ) */
+  reconcile(now?: Date): Promise<ScheduledReminder[]>
+  /** شروع بررسی دوره‌ای + واکنش به تغییر state و بازگشت به پیش‌زمینه */
   start(): () => void
 }
 
@@ -20,6 +82,8 @@ export interface ReminderServiceDeps<TState> {
   getState(): TState
   subscribeState(listener: () => void): () => void
   collectDue(state: TState, now?: Date): ReminderItem[]
+  /** جمع‌آوری یادآورهای پیش‌رو ( پیش‌فرض: خالی؛ در اپ از upcoming با بازه‌ی ۷ روزه تغذیه می‌شود ) */
+  collectUpcoming?(state: TState, now?: Date): ReminderItem[]
   notifications: NotificationPort
   config: ConfigStore
   lifecycle: LifecyclePort
@@ -67,23 +131,100 @@ export function createReminderService<TState>(deps: ReminderServiceDeps<TState>)
     return delivered
   }
 
+  async function safeCancel(id: number): Promise<void> {
+    try {
+      await deps.notifications.cancel(id)
+    } catch (e) {
+      deps.logger?.warn('لغو یادآور زمان‌بندی‌شده شکست خورد', e)
+    }
+  }
+
+  async function reconcile(now?: Date): Promise<ScheduledReminder[]> {
+    if (!deps.notifications.supportsScheduling() || !deps.notifications.canNotify()) return []
+    if ((await deps.notifications.permission()) !== 'granted') return []
+
+    const desiredItems = deps.collectUpcoming ? deps.collectUpcoming(deps.getState(), now) : []
+    const desired = assignStableIds(desiredItems)
+    const prev = await readScheduledMap(deps.config)
+
+    const nextMap: Record<string, StoredScheduleEntry> = {}
+    const desiredIds = new Set<number>()
+
+    for (const item of desired) {
+      const sig = signatureOf(item)
+      const existing = prev[item.key]
+      desiredIds.add(item.id)
+      if (existing && existing.id === item.id && existing.sig === sig) {
+        // بدون تغییر؛ دوباره زمان‌بندی نمی‌کنیم تا کاملاً idempotent بماند
+        nextMap[item.key] = existing
+        continue
+      }
+      // اگر همان کلید قبلاً با ID یا زمان/عنوان دیگری ثبت شده، اول نسخه‌ی قبلی لغو می‌شود
+      if (existing && existing.id !== item.id) {
+        await safeCancel(existing.id)
+      }
+      try {
+        await deps.notifications.schedule(item)
+        nextMap[item.key] = { id: item.id, sig }
+      } catch (e) {
+        deps.logger?.warn('زمان‌بندی یادآور شکست خورد', e)
+      }
+    }
+
+    // لغو یادآورهای قدیمی یا نامعتبر دیگر در لیست مطلوب نیستند
+    for (const [key, entry] of Object.entries(prev)) {
+      if (!(key in nextMap) && !desiredIds.has(entry.id)) {
+        await safeCancel(entry.id)
+      }
+    }
+
+    // پاک‌سازی شناسه‌های یتیم سیستم‌عامل که در نقشه‌ی قبلی ما نبودند
+    if (deps.notifications.getPendingIds) {
+      try {
+        const osPending = await deps.notifications.getPendingIds()
+        const activeIds = new Set(Object.values(nextMap).map((e) => e.id))
+        for (const id of osPending) {
+          if (!activeIds.has(id)) await safeCancel(id)
+        }
+      } catch (e) {
+        deps.logger?.warn('خواندن فهرست یادآورهای سیستمی شکست خورد', e)
+      }
+    }
+
+    try {
+      await writeScheduledMap(deps.config, nextMap)
+    } catch (e) {
+      deps.logger?.warn('ذخیره‌ی وضعیت یادآورهای زمان‌بندی‌شده شکست خورد', e)
+    }
+
+    return desired
+  }
+
   return {
     checkOnce,
+    reconcile,
 
     start() {
-      let timer: ReturnType<typeof setInterval> | undefined = setInterval(() => {
-        void checkOnce()
-      }, intervalMs)
-      // وقتی state عوض شد (مثلاً سینک آمد یا کاربر تسک ساخت) یک بررسی سبک انجام می‌شود
-      const unsubState = deps.subscribeState(() => {
-        void checkOnce()
-      })
-      const unsubFg = deps.lifecycle.onForeground(() => {
-        void checkOnce()
-      })
+      let queue: Promise<void> = Promise.resolve()
+      const runCycle = () => {
+        queue = queue
+          .then(async () => {
+            if (deps.notifications.supportsScheduling()) {
+              await reconcile()
+            } else {
+              await checkOnce()
+            }
+          })
+          .catch((e) => {
+            deps.logger?.warn('دور بررسی یادآورها شکست خورد', e)
+          })
+      }
+
+      const timer: ReturnType<typeof setInterval> | undefined = setInterval(runCycle, intervalMs)
+      const unsubState = deps.subscribeState(runCycle)
+      const unsubFg = deps.lifecycle.onForeground(runCycle)
       return () => {
         clearInterval(timer)
-        timer = undefined
         unsubState()
         unsubFg()
       }

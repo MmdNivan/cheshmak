@@ -28,4 +28,6 @@ export interface NotificationPort {
   schedule(item: ScheduledReminder): Promise<void>
   /** لغو امن یادآور زمان‌بندی‌شده؛ اگر شناسه وجود نداشت بدون خطا رد می‌شود */
   cancel(id: number): Promise<void>
+  /** فهرست شناسه‌های در صف سیستم‌عامل ( برای پاک‌سازی موارد یتیم پس از ری‌استارت/به‌روزرسانی ) */
+  getPendingIds?(): Promise<number[]>
 }

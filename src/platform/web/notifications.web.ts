@@ -53,5 +53,9 @@ export function createWebNotifications(): NotificationPort {
     async cancel(_id: number): Promise<void> {
       // وب یادآوری را در سیستم‌عامل ثبت نمی‌کند؛ لغو امن و بدون خطا است
     },
+
+    async getPendingIds(): Promise<number[]> {
+      return []
+    },
   }
 }
