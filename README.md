@@ -31,3 +31,7 @@ npm run build      # خروجی production در dist/
 ## پشته
 
 React 19 + TypeScript + Vite 8، فونت وزیرمتن (لوکال)، تاریخ جلالی با `Intl` مرورگر، IndexedDB، `vite-plugin-pwa`.
+
+## لایسنس
+
+[MIT](LICENSE) © 2026 MohammadHossein Nasiri (MmdNivan)
