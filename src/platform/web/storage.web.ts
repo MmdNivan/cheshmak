@@ -1,7 +1,7 @@
-// ─── ذخیره‌سازی وب: IndexedDB برای state و localStorage برای تنظیمات دستگاه ───
+// ─── ذخیره‌سازی وب: IndexedDB برای state/بکاپ، localStorage برای تنظیمات و اسرار ─
 
-import type { ConfigStore, KeyValueStore } from '../../core/ports/storage'
 import type { LoggerPort } from '../../core/ports/logger'
+import type { ConfigStore, KeyValueStore, SecretStore } from '../../core/ports/storage'
 
 export function createWebKeyValueStore(
   dbName = 'cheshmak',
@@ -39,7 +39,7 @@ export function createWebKeyValueStore(
 
 export function createWebConfigStore(logger?: LoggerPort): ConfigStore {
   return {
-    get(key) {
+    async get(key) {
       try {
         return localStorage.getItem(key)
       } catch (e) {
@@ -47,18 +47,49 @@ export function createWebConfigStore(logger?: LoggerPort): ConfigStore {
         return null
       }
     },
-    set(key, value) {
+    async set(key, value) {
       try {
         localStorage.setItem(key, value)
       } catch (e) {
         logger?.warn('نوشتن در localStorage شکست خورد', e)
       }
     },
-    remove(key) {
+    async remove(key) {
       try {
         localStorage.removeItem(key)
       } catch (e) {
         logger?.warn('حذف از localStorage شکست خورد', e)
+      }
+    },
+  }
+}
+
+/**
+ * در محیط مرورگر دسترسی مستقیم به Keystore سیستم‌عامل وجود ندارد؛
+ * قرارداد SecretStore از ConfigStore جدا شده است تا در Capacitor به ذخیره‌سازی امن مبتنی بر Android Keystore وصل شود.
+ */
+export function createWebSecretStore(logger?: LoggerPort): SecretStore {
+  return {
+    async get(key) {
+      try {
+        return localStorage.getItem(key)
+      } catch (e) {
+        logger?.warn('خواندن کلید محرمانه از localStorage شکست خورد', e)
+        return null
+      }
+    },
+    async set(key, value) {
+      try {
+        localStorage.setItem(key, value)
+      } catch (e) {
+        logger?.warn('نوشتن کلید محرمانه در localStorage شکست خورد', e)
+      }
+    },
+    async remove(key) {
+      try {
+        localStorage.removeItem(key)
+      } catch (e) {
+        logger?.warn('حذف کلید محرمانه از localStorage شکست خورد', e)
       }
     },
   }

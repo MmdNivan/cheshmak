@@ -1,7 +1,6 @@
 import { Check, Cloud, CloudOff, Loader2, RefreshCw, X } from 'lucide-react'
-import { useState } from 'react'
-import { getGithubConfig, saveGithubConfig, testGithubConnection, type GithubTestResult } from '../../../app/bootstrap'
-import { appRuntime } from '../../../app/bootstrap'
+import { useEffect, useState } from 'react'
+import { appRuntime, getGithubConfig, saveGithubConfig, testGithubConnection, type GithubTestResult } from '../../../app/bootstrap'
 import { useSync } from '../../../app/state/hooks'
 import type { GithubConfig } from '../../../infrastructure/sync/github/githubClient'
 
@@ -26,14 +25,30 @@ function statusText(s: ReturnType<typeof useSync>): string {
 
 export function GithubSection() {
   const sync = useSync()
-  const saved = getGithubConfig()
-  const [owner, setOwner] = useState(saved?.owner ?? '')
-  const [repo, setRepo] = useState(saved?.repo ?? '')
-  const [token, setToken] = useState(saved?.token ?? '')
+  const [saved, setSaved] = useState<GithubConfig | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [owner, setOwner] = useState('')
+  const [repo, setRepo] = useState('')
+  const [token, setToken] = useState('')
   const [test, setTest] = useState<GithubTestResult | null>(null)
   const [testing, setTesting] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const configured = Boolean(saved)
+
+  useEffect(() => {
+    let active = true
+    void getGithubConfig().then((cfg) => {
+      if (!active) return
+      setSaved(cfg)
+      setOwner(cfg?.owner ?? '')
+      setRepo(cfg?.repo ?? '')
+      setToken(cfg?.token ?? '')
+      setLoading(false)
+    })
+    return () => {
+      active = false
+    }
+  }, [])
 
   const current = (): GithubConfig => ({ owner: owner.trim(), repo: repo.trim(), token: token.trim(), path: 'state.json', branch: 'main' })
 
@@ -45,19 +60,35 @@ export function GithubSection() {
   }
 
   const save = async () => {
-    saveGithubConfig(current())
+    const cfg = current()
+    await saveGithubConfig(cfg)
+    setSaved(cfg)
     setTest(null)
     const res = await appRuntime.syncService.syncNow()
     if (!res.ok) setNotice(res.message)
   }
 
-  const disconnect = () => {
-    saveGithubConfig(null)
+  const disconnect = async () => {
+    await saveGithubConfig(null)
+    setSaved(null)
     setOwner('')
     setRepo('')
     setToken('')
     setTest(null)
     setNotice(null)
+  }
+
+  if (loading) {
+    return (
+      <>
+        <div className="section-title">همگام‌سازی با GitHub</div>
+        <div className="card">
+          <div className="row-item">
+            <span style={{ color: 'var(--text-2)', fontSize: 13 }}>در حال خواندن تنظیمات…</span>
+          </div>
+        </div>
+      </>
+    )
   }
 
   return (
@@ -103,7 +134,7 @@ export function GithubSection() {
               <span style={{ color: 'var(--text-2)', fontSize: 13 }}>
                 {sync.status === 'ok' ? <><Cloud size={14} /> آخرین همگام‌سازی موفق</> : <><CloudOff size={14} /> داده‌ها فقط روی این دستگاه</>}
               </span>
-              <button type="button" className="btn danger" onClick={disconnect}><X size={16} /> قطع اتصال</button>
+              <button type="button" className="btn danger" onClick={() => void disconnect()}><X size={16} /> قطع اتصال</button>
             </div>
           </>
         )}

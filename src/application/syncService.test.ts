@@ -7,9 +7,9 @@ import { createSyncService } from './syncService'
 function memoryConfig(initial: Record<string, string> = {}): ConfigStore {
   const map = new Map(Object.entries(initial))
   return {
-    get: (k) => map.get(k) ?? null,
-    set: (k, v) => { map.set(k, v) },
-    remove: (k) => { map.delete(k) },
+    get: async (k) => map.get(k) ?? null,
+    set: async (k, v) => { map.set(k, v) },
+    remove: async (k) => { map.delete(k) },
   }
 }
 
@@ -22,6 +22,7 @@ function fakeLifecycle() {
     onOnline: (h) => { onlineFns.add(h); return () => { onlineFns.delete(h) } },
     onOffline: () => () => {},
     onForeground: (h) => { fgFns.add(h); return () => { fgFns.delete(h) } },
+    onBackground: () => () => {},
     onBack: () => () => {},
   }
   return {
@@ -76,7 +77,7 @@ describe('createSyncService', () => {
 
     const p1 = svc.syncNow()
     expect(svc.isSyncing()).toBe(true)
-    expect(svc.getSnapshot().status).toBe('syncing')
+    await vi.waitFor(() => expect(svc.getSnapshot().status).toBe('syncing'))
 
     // درخواست دوم حین اجرا باعث اجرای هم‌زمان نمی‌شود؛ همان Promise جاری برمی‌گردد
     const p2 = svc.syncNow()
@@ -85,6 +86,9 @@ describe('createSyncService', () => {
 
     // شروع autoSync هم حین inFlight به همان run وصل می‌شود و listener تغییرات را ثبت می‌کند
     const stop = svc.startAutoSync()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(svc.isSyncing()).toBe(true)
     expect(calls).toBe(1)
 
     // تغییر کاربر حین sync ( نه ناشی از apply ) باید پس از پایان دور اول یک دور تکمیلی اجرا کند
@@ -133,7 +137,7 @@ describe('createSyncService', () => {
     })
 
     const stop = svc.startAutoSync()
-    expect(calls).toBe(1)
+    await vi.waitFor(() => expect(calls).toBe(1))
     stateListeners.forEach((fn) => fn())
     stop()
 

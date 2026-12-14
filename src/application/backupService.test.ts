@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BackupPort } from '../core/ports/backup'
-import type { ConfigStore } from '../core/ports/storage'
+import type { KeyValueStore } from '../core/ports/storage'
 import { migrateAppState } from '../infrastructure/storage/migrations'
 import { createBackupService } from './backupService'
 
@@ -12,13 +12,13 @@ interface TestState {
   resetAt: number
 }
 
-function memoryConfig(): ConfigStore & { map: Map<string, string> } {
+function memoryStorage(): KeyValueStore & { map: Map<string, string> } {
   const map = new Map<string, string>()
   return {
     map,
-    get: (k) => map.get(k) ?? null,
-    set: (k, v) => { map.set(k, v) },
-    remove: (k) => { map.delete(k) },
+    get: async (k) => map.get(k),
+    set: async (k, v) => { map.set(k, v) },
+    remove: async (k) => { map.delete(k) },
   }
 }
 
@@ -42,8 +42,8 @@ function parseBackup(raw: unknown): TestState {
 }
 
 describe('createBackupService', () => {
-  it('migrates a v1 backup with occasions and deleted records, saves pre-restore snapshot, and flushes', async () => {
-    const config = memoryConfig()
+  it('migrates a v1 backup with occasions and deleted records, saves pre-restore snapshot in kv, and flushes', async () => {
+    const storage = memoryStorage()
     let state: TestState = {
       schemaVersion: 2,
       tasks: [{ id: 'cur', title: 'فعلی', updatedAt: 1 }],
@@ -67,7 +67,7 @@ describe('createBackupService', () => {
 
     const svc = createBackupService<TestState>({
       backup: fakeBackup(v1Backup),
-      config,
+      storage,
       getCurrentState: () => state,
       parseBackup,
       applyState: (next) => { state = next },
@@ -82,7 +82,7 @@ describe('createBackupService', () => {
     expect(state.tasks.map((t) => t.id)).toEqual(['t1'])
     expect(state.tombstones).toEqual({ 'task:t2': 500 })
 
-    const preRestore = JSON.parse(config.map.get('cheshmak:backup:pre-restore')!) as TestState
+    const preRestore = JSON.parse(storage.map.get('cheshmak:backup:pre-restore')!) as TestState
     expect(preRestore.tasks.map((t) => t.id)).toEqual(['cur'])
   })
 

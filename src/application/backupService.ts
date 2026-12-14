@@ -2,8 +2,8 @@
 
 import { MigrationError, SchemaVersionError } from '../core/errors'
 import type { BackupPort } from '../core/ports/backup'
-import type { ConfigStore } from '../core/ports/storage'
 import type { LoggerPort } from '../core/ports/logger'
+import type { KeyValueStore } from '../core/ports/storage'
 
 export type RestoreResult =
   | { ok: true }
@@ -16,7 +16,8 @@ export interface BackupService<TState> {
 
 export interface BackupServiceDeps<TState> {
   backup: BackupPort
-  config?: ConfigStore
+  /** محل نگهداری کپی پیش از بازیابی ( KeyValueStore تا در Preferences اندروید سنگینی نکند ) */
+  storage?: KeyValueStore
   preRestoreKey?: string
   getCurrentState?: () => TState
   parseBackup(raw: unknown): TState
@@ -40,9 +41,9 @@ export function createBackupService<TState>(deps: BackupServiceDeps<TState>): Ba
         if (text === null) return { ok: false, message: '' }
         const raw: unknown = JSON.parse(text)
         const state = deps.parseBackup(raw)
-        if (deps.config && deps.getCurrentState) {
+        if (deps.storage && deps.getCurrentState) {
           try {
-            deps.config.set(preRestoreKey, JSON.stringify(deps.getCurrentState()))
+            await deps.storage.set(preRestoreKey, JSON.stringify(deps.getCurrentState()))
           } catch (e) {
             deps.logger?.warn('ذخیره‌ی کپی پیش از بازیابی شکست خورد', e)
           }

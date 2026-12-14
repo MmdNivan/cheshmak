@@ -16,7 +16,9 @@ import { dueNow } from './state/reminders'
 import { emptyState, rootReducer } from './state/rootReducer'
 import type { AppAction, AppState } from './state/types'
 
-const GITHUB_CONFIG_KEY = 'cheshmak:github'
+const GITHUB_META_KEY = 'cheshmak:github:meta'
+const GITHUB_TOKEN_KEY = 'cheshmak:github:token'
+const LEGACY_GITHUB_CONFIG_KEY = 'cheshmak:github'
 
 const platform = createPlatform()
 const initial = emptyState()
@@ -42,21 +44,69 @@ function dispatch(action: AppAction): void {
   if (!applyingSync) persistence.scheduleSave()
 }
 
-export function getGithubConfig(): GithubConfig | null {
+/** خواندن تنظیمات GitHub با جداسازی متادیتا ( ConfigStore ) و توکن ( SecretStore ) + مهاجرت یک‌باره‌ی کلید قدیمی */
+export async function getGithubConfig(): Promise<GithubConfig | null> {
   try {
-    const raw = platform.config.get(GITHUB_CONFIG_KEY)
-    if (!raw) return null
-    const c = JSON.parse(raw) as Partial<GithubConfig>
-    if (!c.owner || !c.repo || !c.token) return null
-    return { owner: c.owner, repo: c.repo, token: c.token, path: c.path || 'state.json', branch: c.branch || 'main' }
+    const [metaRaw, secretToken] = await Promise.all([
+      platform.config.get(GITHUB_META_KEY),
+      platform.secrets.get(GITHUB_TOKEN_KEY),
+    ])
+    if (metaRaw && secretToken) {
+      const m = JSON.parse(metaRaw) as Partial<GithubConfig>
+      if (!m.owner || !m.repo) return null
+      return {
+        owner: m.owner,
+        repo: m.repo,
+        token: secretToken,
+        path: m.path || 'state.json',
+        branch: m.branch || 'main',
+      }
+    }
+
+    // مهاجرت یک‌باره از کلید قدیمی cheshmak:github بدون از دست دادن تنظیمات کاربر فعلی
+    const legacyRaw = await platform.config.get(LEGACY_GITHUB_CONFIG_KEY)
+    if (!legacyRaw) return null
+    const legacy = JSON.parse(legacyRaw) as Partial<GithubConfig>
+    if (!legacy.owner || !legacy.repo || !legacy.token) {
+      await platform.config.remove(LEGACY_GITHUB_CONFIG_KEY)
+      return null
+    }
+    const migrated: GithubConfig = {
+      owner: legacy.owner,
+      repo: legacy.repo,
+      token: legacy.token,
+      path: legacy.path || 'state.json',
+      branch: legacy.branch || 'main',
+    }
+    await saveGithubConfig(migrated)
+    await platform.config.remove(LEGACY_GITHUB_CONFIG_KEY)
+    return migrated
   } catch {
     return null
   }
 }
 
-export function saveGithubConfig(c: GithubConfig | null): void {
-  if (c) platform.config.set(GITHUB_CONFIG_KEY, JSON.stringify(c))
-  else platform.config.remove(GITHUB_CONFIG_KEY)
+export async function saveGithubConfig(c: GithubConfig | null): Promise<void> {
+  if (c) {
+    await Promise.all([
+      platform.config.set(
+        GITHUB_META_KEY,
+        JSON.stringify({ owner: c.owner, repo: c.repo, path: c.path, branch: c.branch }),
+      ),
+      platform.secrets.set(GITHUB_TOKEN_KEY, c.token),
+    ])
+  } else {
+    await Promise.all([
+      platform.config.remove(GITHUB_META_KEY),
+      platform.secrets.remove(GITHUB_TOKEN_KEY),
+    ])
+  }
+  await platform.config.remove(LEGACY_GITHUB_CONFIG_KEY)
+}
+
+/** برای سازگاری syncService: فقط وجود تنظیمات معتبر را بررسی می‌کند ( بدون افشای توکن ) */
+async function hasGithubConfig(): Promise<boolean> {
+  return (await getGithubConfig()) !== null
 }
 
 export type GithubTestResult = 'ok' | 'empty' | 'auth' | 'rate' | 'error'
@@ -79,7 +129,8 @@ const syncService = createSyncService<AppState>({
   config: platform.config,
   lifecycle: platform.lifecycle,
   logger: platform.logger,
-  configKey: GITHUB_CONFIG_KEY,
+  configKey: GITHUB_META_KEY,
+  hasConfig: hasGithubConfig,
   getState: store.getState,
   subscribeState: store.subscribe,
   isApplyingSync: () => applyingSync,
@@ -89,7 +140,7 @@ const syncService = createSyncService<AppState>({
     if (repository.isReadOnly) {
       return { kind: 'failed', message: 'نسخه‌ی داده‌ی محلی جدیدتر از این برنامه است؛ ابتدا برنامه را به‌روزرسانی کن' }
     }
-    const cfg = getGithubConfig()
+    const cfg = await getGithubConfig()
     if (!cfg) return { kind: 'failed', message: 'گیت‌هاب تنظیم نشده' }
     await persistence.flushSave()
     return runSync({
@@ -127,7 +178,7 @@ const reminderService = createReminderService<AppState>({
 
 const backupService = createBackupService<AppState>({
   backup: platform.backup,
-  config: platform.config,
+  storage: platform.storage,
   getCurrentState: store.getState,
   parseBackup: (raw) => {
     const { data } = migrateAppState(raw)
@@ -148,5 +199,7 @@ export const appRuntime = {
   reminderService,
   backupService,
   dispatch,
+  getGithubConfig,
+  saveGithubConfig,
   describeSyncError: describeError,
 }

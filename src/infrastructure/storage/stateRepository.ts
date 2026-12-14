@@ -1,6 +1,7 @@
 // ─── مخزن ذخیره و بازیابی AppState روی KeyValueStore + ConfigStore ────────────
 // مستقل از IndexedDB و localStorage؛ روی وب و Capacitor یکسان کار می‌کند.
-// در صورت خراب بودن JSON یا شکست مایگریشن، داده‌ی خام را برای بازیابی نگه می‌دارد.
+// بکاپ‌های حجیم JSON در KeyValueStore ذخیره می‌شوند ( با fallback خواندن از ConfigStore برای کاربران قدیمی ).
+// در صورت خراب بودن JSON یا شکست مایگریشن، داده‌ی خام برای بازیابی نگه داشته می‌شود.
 // اگر نسخه‌ی داده از برنامه جدیدتر باشد ( SchemaVersionError )، مخزن فقط‌خواندنی
 // می‌شود تا هیچ داده‌ای با state خالی بازنویسی نشود.
 
@@ -16,7 +17,7 @@ export interface StateParser<TState> {
 export interface StateRepositoryOptions<TState> {
   /** کلید اصلی در KeyValueStore ( پیش‌فرض: state — هم‌نام با نسخه‌ی قبلی چشمک ) */
   storageKey?: string
-  /** کلید پشتیبان در ConfigStore ( پیش‌فرض: cheshmak:backup — هم‌نام با نسخه‌ی قبلی ) */
+  /** کلید پشتیبان در KeyValueStore ( با fallback خواندن از ConfigStore برای سازگاری قدیمی ) */
   backupKey?: string
   /** تابع مایگریشن ( پیش‌فرض: migrateAppState ) */
   migrate?: (raw: unknown) => { data: Record<string, unknown>; migrated: boolean }
@@ -40,12 +41,25 @@ export function createStateRepository<TState>(
   let lastLoadError: unknown
   let readOnly = false
 
-  const safeConfigSet = (key: string, value: string): void => {
+  const safeKvSet = async (key: string, value: string): Promise<void> => {
     try {
-      config.set(key, value)
+      await kv.set(key, value)
     } catch (e) {
       options.logger?.warn('نوشتن در ذخیره‌سازی پشتیبان شکست خورد', e)
     }
+  }
+
+  const readRaw = async (): Promise<string | undefined> => {
+    try {
+      const primary = await kv.get(storageKey)
+      if (primary) return primary
+    } catch (e) {
+      options.logger?.error('خواندن متن خام از ذخیره‌سازی اصلی شکست خورد', e)
+    }
+    const kvBackup = await kv.get(backupKey)
+    if (kvBackup) return kvBackup
+    const legacyBackup = await config.get(backupKey)
+    return legacyBackup ?? undefined
   }
 
   return {
@@ -56,6 +70,8 @@ export function createStateRepository<TState>(
     get isReadOnly() {
       return readOnly
     },
+
+    readRaw,
 
     async load(): Promise<TState> {
       lastLoadError = undefined
@@ -69,8 +85,11 @@ export function createStateRepository<TState>(
       }
 
       if (!json) {
-        const backup = config.get(backupKey)
-        if (backup) json = backup
+        json = await kv.get(backupKey)
+        if (!json) {
+          const legacyBackup = await config.get(backupKey)
+          if (legacyBackup) json = legacyBackup
+        }
       }
 
       if (!json) return options.fallback()
@@ -80,8 +99,8 @@ export function createStateRepository<TState>(
         const { data, migrated } = migrate(parsed)
         const state = options.parse(data)
         if (migrated) {
-          // قبل از بازنویسی نسخه‌ی مایگریت‌شده، کپی خام قبلی را نگه می‌داریم
-          safeConfigSet(`${backupKey}:pre-migration`, json)
+          // قبل از بازنویسی نسخه‌ی مایگریت‌شده، کپی خام قبلی را در KeyValueStore نگه می‌داریم
+          await safeKvSet(`${backupKey}:pre-migration`, json)
           try {
             await kv.set(storageKey, JSON.stringify(state))
           } catch (e) {
@@ -98,7 +117,7 @@ export function createStateRepository<TState>(
           return options.fallback()
         }
         options.logger?.error('داده‌ی ذخیره‌شده معتبر نبود؛ نسخه‌ی خام محفوظ ماند', e)
-        safeConfigSet(corruptKey, json)
+        await safeKvSet(corruptKey, json)
         return options.fallback()
       }
     },
@@ -110,7 +129,7 @@ export function createStateRepository<TState>(
       }
       const json = JSON.stringify(state)
       await kv.set(storageKey, json)
-      safeConfigSet(backupKey, json)
+      await safeKvSet(backupKey, json)
     },
   }
 }

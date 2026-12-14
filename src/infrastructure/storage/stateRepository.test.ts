@@ -13,9 +13,9 @@ function memoryStores() {
     remove: async (k) => { kvMap.delete(k) },
   }
   const config: ConfigStore = {
-    get: (k) => cfgMap.get(k) ?? null,
-    set: (k, v) => { cfgMap.set(k, v) },
-    remove: (k) => { cfgMap.delete(k) },
+    get: async (k) => cfgMap.get(k) ?? null,
+    set: async (k, v) => { cfgMap.set(k, v) },
+    remove: async (k) => { cfgMap.delete(k) },
   }
   return { kv, config, kvMap, cfgMap }
 }
@@ -31,9 +31,9 @@ describe('createStateRepository', () => {
     expect(repo.isReadOnly).toBe(false)
   })
 
-  it('falls back to backup store if primary kv has no data', async () => {
+  it('falls back to backup store in kv or legacy ConfigStore if primary kv has no data', async () => {
     const { kv, config } = memoryStores()
-    config.set('cheshmak:backup', JSON.stringify({ value: 7 }))
+    await config.set('cheshmak:backup', JSON.stringify({ value: 7 }))
     const repo = createStateRepository(kv, config, {
       parse: (raw) => ({ value: Number(raw.value ?? 0) }),
       fallback: () => ({ value: 0 }),
@@ -41,7 +41,7 @@ describe('createStateRepository', () => {
     expect(await repo.load()).toEqual({ value: 7 })
   })
 
-  it('preserves corrupt raw data without destroying it and records lastLoadError', async () => {
+  it('preserves corrupt raw data in kv without destroying it and records lastLoadError', async () => {
     const { kv, config } = memoryStores()
     await kv.set('state', '{broken json')
     const repo = createStateRepository(kv, config, {
@@ -50,10 +50,10 @@ describe('createStateRepository', () => {
     })
     expect(await repo.load()).toEqual({ value: -1 })
     expect(repo.lastLoadError).toBeInstanceOf(SyntaxError)
-    expect(config.get('state:corrupt')).toBe('{broken json')
+    expect(await kv.get('state:corrupt')).toBe('{broken json')
   })
 
-  it('saves pre-migration backup and persists v1 -> v2 migrated state', async () => {
+  it('saves pre-migration backup in kv and persists v1 -> v2 migrated state', async () => {
     const { kv, config, kvMap } = memoryStores()
     const rawV1 = JSON.stringify({
       schemaVersion: 1,
@@ -75,14 +75,14 @@ describe('createStateRepository', () => {
     expect(loaded.schemaVersion).toBe(2)
     expect(loaded.events.map((e) => e.id)).toEqual(['e1'])
     expect(loaded.tombstones).toEqual({ 'task:t1': 500 })
-    expect(config.get('cheshmak:backup:pre-migration')).toBe(rawV1)
+    expect(await kv.get('cheshmak:backup:pre-migration')).toBe(rawV1)
     const persisted = JSON.parse(kvMap.get('state')!)
     expect(persisted.schemaVersion).toBe(2)
     expect('occasions' in persisted).toBe(false)
     expect(persisted.tombstones).toEqual({ 'task:t1': 500 })
   })
 
-  it('locks repository as read-only on SchemaVersionError so newer local data is never overwritten', async () => {
+  it('locks repository as read-only on SchemaVersionError so newer local data is never overwritten and readRaw preserves it', async () => {
     const { kv, config, kvMap, cfgMap } = memoryStores()
     const rawFuture = JSON.stringify({ schemaVersion: 9, tasks: [{ id: 'keep' }] })
     await kv.set('state', rawFuture)
@@ -96,10 +96,12 @@ describe('createStateRepository', () => {
     expect(repo.lastLoadError).toBeInstanceOf(SchemaVersionError)
     expect(repo.isReadOnly).toBe(true)
     expect(kvMap.get('state')).toBe(rawFuture)
+    expect(await repo.readRaw?.()).toBe(rawFuture)
 
     // تلاش برای ذخیره روی مخزن قفل‌شده باید نادیده گرفته شود و داده‌ی نسخه‌ی جدیدتر را خراب نکند
     await repo.save({ schemaVersion: 2, value: 123 })
     expect(kvMap.get('state')).toBe(rawFuture)
+    expect(await kv.get('cheshmak:backup')).toBeUndefined()
     expect(cfgMap.get('cheshmak:backup')).toBeUndefined()
   })
 

@@ -1,6 +1,11 @@
-// ─── اعلان‌های وب ( Web Notification API ) ────────────────────────────────────
+// ─── اعلان‌های وب ( Web Notification API؛ بدون زمان‌بندی سیستم‌عامل ) ─────────
 
-import type { NotificationPermission, NotificationPort, ReminderItem } from '../../core/ports/notifications'
+import type {
+  NotificationPermission,
+  NotificationPort,
+  ReminderItem,
+  ScheduledReminder,
+} from '../../core/ports/notifications'
 
 export function createWebNotifications(): NotificationPort {
   const canNotify = (): boolean => typeof Notification !== 'undefined'
@@ -8,7 +13,9 @@ export function createWebNotifications(): NotificationPort {
   return {
     canNotify,
 
-    permission(): NotificationPermission {
+    supportsScheduling: () => false,
+
+    async permission(): Promise<NotificationPermission> {
       return canNotify() ? Notification.permission : 'unsupported'
     },
 
@@ -37,6 +44,14 @@ export function createWebNotifications(): NotificationPort {
       } catch {
         /* برخی مرورگرها در حالت خاص اجازه‌ی ساخت Notification نمی‌دهند */
       }
+    },
+
+    async schedule(_item: ScheduledReminder): Promise<void> {
+      // وب زمان‌بندی بومی سیستم‌عامل ندارد؛ reminderService از مسیر show استفاده می‌کند
+    },
+
+    async cancel(_id: number): Promise<void> {
+      // وب یادآوری را در سیستم‌عامل ثبت نمی‌کند؛ لغو امن و بدون خطا است
     },
   }
 }

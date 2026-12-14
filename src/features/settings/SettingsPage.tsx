@@ -1,7 +1,8 @@
 import { Bell, Download, RotateCcw, Upload } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { appRuntime } from '../../app/bootstrap'
 import { useAppState } from '../../app/state/hooks'
+import type { NotificationPermission } from '../../core/ports/notifications'
 import { ConfirmDialog } from '../../shared/ui/ConfirmDialog'
 import { GithubSection } from './components/GithubSection'
 
@@ -11,7 +12,7 @@ const THEMES = [
   { v: 'dark', label: 'تیره' },
 ] as const
 
-const PERM_LABEL: Record<string, string> = {
+const PERM_LABEL: Record<NotificationPermission, string> = {
   granted: 'فعال',
   denied: 'مسدود شده ( از تنظیمات مرورگر باز کن )',
   default: 'خیر',
@@ -22,9 +23,21 @@ export function SettingsPage() {
   const state = useAppState()
   const { settings } = state
   const notifications = appRuntime.platform.notifications
-  const [perm, setPerm] = useState(() => notifications.permission())
+  const [perm, setPerm] = useState<NotificationPermission>(() =>
+    notifications.canNotify() ? 'default' : 'unsupported',
+  )
   const [confirmReset, setConfirmReset] = useState(false)
   const [restoreError, setRestoreError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void notifications.permission().then((p) => {
+      if (active) setPerm(p)
+    })
+    return () => {
+      active = false
+    }
+  }, [notifications])
 
   const enableNotifications = async () => setPerm(await notifications.requestPermission())
 

@@ -14,8 +14,8 @@ function habit(p: Partial<AppState['habits'][number]> = {}) {
   return { id: 'h', name: 'H', color: '#000', targetPerWeek: 7, archived: false, createdAt: at, updatedAt: at, ...p }
 }
 
-function withTasks(tasks: AppState['tasks'], extra: Partial<AppState> = {}): AppState {
-  return { ...emptyState(), tasks, ...extra }
+function withTasks(tasks: AppState['tasks'], extra: Partial<AppState> = {}, base: AppState = emptyState()): AppState {
+  return { ...base, tasks, ...extra }
 }
 
 describe('mergeStates', () => {
@@ -168,9 +168,10 @@ describe('normalizeAppState', () => {
 
 describe('sameData & rootReducer settings', () => {
   it('detects equal state regardless of task and tombstone key order and detects resetAt differences', () => {
-    const a = withTasks([task({ id: 'a' }), task({ id: 'b' })], { tombstones: { 'task:1': 10, 'task:2': 20 }, resetAt: 5 })
-    const b = withTasks([task({ id: 'b' }), task({ id: 'a' })], { tombstones: { 'task:2': 20, 'task:1': 10 }, resetAt: 5 })
-    const c = withTasks([task({ id: 'a' }), task({ id: 'b' })], { tombstones: { 'task:1': 10, 'task:2': 20 }, resetAt: 9 })
+    const base = emptyState()
+    const a = withTasks([task({ id: 'a' }), task({ id: 'b' })], { tombstones: { 'task:1': 10, 'task:2': 20 }, resetAt: 5 }, base)
+    const b = withTasks([task({ id: 'b' }), task({ id: 'a' })], { tombstones: { 'task:2': 20, 'task:1': 10 }, resetAt: 5 }, base)
+    const c = withTasks([task({ id: 'a' }), task({ id: 'b' })], { tombstones: { 'task:1': 10, 'task:2': 20 }, resetAt: 9 }, base)
     expect(sameData(a, b)).toBe(true)
     expect(sameData(a, c)).toBe(false)
   })
