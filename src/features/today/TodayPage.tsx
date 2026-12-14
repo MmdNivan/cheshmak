@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
 import { appRuntime } from '../../app/bootstrap'
-import { useAppState } from '../../app/state/hooks'
+import { useAppState, useToday } from '../../app/state/hooks'
 import { formatLong } from '../../core/format'
-import { addDays, todayISO } from '../../core/jalali'
+import { addDays } from '../../core/jalali'
 import { EventRow, EventSheet, eventList } from '../events'
 import { isFinished, isScheduled, TodayHabitRow } from '../habits'
 import { QuickAdd, TaskRow, TaskSheet, type Task } from '../tasks'
@@ -16,7 +16,7 @@ export function TodayPage() {
   const { tasks, lists: allLists, settings, events, habits, habitChecks, habitEvents } = useAppState()
   const [openId, setOpenId] = useState<string | null>(null)
   const [openEventId, setOpenEventId] = useState<string | null>(null)
-  const today = todayISO()
+  const today = useToday()
   const showDone = settings.showCompletedToday
   const horizon = addDays(today, 7)
   const eventHorizon = addDays(today, EVENTS_WINDOW_DAYS)

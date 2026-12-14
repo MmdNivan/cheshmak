@@ -35,24 +35,30 @@ export function App() {
   }, [])
 
   // دکمه‌ی Back در اندروید: اگر در تب دیگری هستیم به « امروز » برمی‌گردد
+  // فقط یک‌بار ثبت می‌شود تا همیشه زیر Sheetها و دیالوگ‌های باز در پشته‌ی LIFO باشد
   useEffect(() => {
     const goToday = () => {
       writeHashTab('today')
       setTab('today')
     }
     return appRuntime.platform.lifecycle.onBack(() => {
-      if (tab !== 'today') {
+      if (readHashTab() !== 'today') {
         goToday()
         return true
       }
       return false
     })
-  }, [tab])
+  }, [])
 
   // یادآورها: بعد از بارگذاری داده‌ها شروع می‌شود
   useEffect(() => {
     if (!ready) return
-    return appRuntime.reminderService.start()
+    const stopReminders = appRuntime.reminderService.start()
+    const stopToday = appRuntime.todayStore.start()
+    return () => {
+      stopReminders()
+      stopToday()
+    }
   }, [ready])
 
   // همگام‌سازی خودکار با گیت‌هاب ( شروع، تغییر، آنلاین، پیش‌زمینه )
@@ -60,6 +66,13 @@ export function App() {
     if (!ready) return
     return appRuntime.syncService.startAutoSync()
   }, [ready])
+
+  // تخلیه‌ی ذخیره‌سازی محلی هنگام رفتن به پس‌زمینه ( best-effort؛ بدون sync شبکه‌ای در پس‌زمینه )
+  useEffect(() => {
+    return appRuntime.platform.lifecycle.onBackground(() => {
+      void appRuntime.persistence.flushSave()
+    })
+  }, [])
 
   if (!ready) return null
 

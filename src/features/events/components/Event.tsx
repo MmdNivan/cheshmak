@@ -1,8 +1,9 @@
 import { Cake, CalendarClock, Flag, Gift, Heart, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { appRuntime } from '../../../app/bootstrap'
+import { useToday } from '../../../app/state/hooks'
 import { formatDate } from '../../../core/format'
-import { todayISO, type ISODate } from '../../../core/jalali'
+import { type ISODate } from '../../../core/jalali'
 import { DatePick } from '../../../shared/ui/DatePick'
 import { Sheet } from '../../../shared/ui/Sheet'
 import type { EventView } from '../domain/eventLogic'
@@ -114,7 +115,7 @@ interface QuickProps {
 
 /** افزودن سریع رویداد: عنوان + نوع + روز/ماه/سال + تکرار سالانه */
 export function QuickEvent({ defaultType = 'birthday', withType = true, onAdded }: QuickProps) {
-  const today = todayISO()
+  const today = useToday()
   const [title, setTitle] = useState('')
   const [type, setType] = useState<EventType>(defaultType)
   const [date, setDate] = useState<ISODate>(today)

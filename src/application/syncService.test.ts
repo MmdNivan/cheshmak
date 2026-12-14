@@ -244,4 +244,46 @@ describe('createSyncService', () => {
 
     stop2()
   })
+
+  it('does not run network sync onBackground, but flushes local save and syncs dirty state onForeground', async () => {
+    const config = memoryConfig(configuredGithub)
+    const lc = fakeLifecycle()
+    const stateListeners = new Set<() => void>()
+    let flushes = 0
+    let syncCalls = 0
+    let pending = false
+
+    const svc = createSyncService({
+      config,
+      lifecycle: lc.lifecycle,
+      logger: { debug() {}, warn() {}, error() {} },
+      minIntervalMs: 60_000,
+      retryDelayMs: 10,
+      getState: () => ({}),
+      subscribeState: (fn) => { stateListeners.add(fn); return () => { stateListeners.delete(fn) } },
+      hasPendingSave: () => pending,
+      flushSave: async () => { flushes++; pending = false },
+      runSync: async () => { syncCalls++; return { kind: 'pushed' } },
+    })
+
+    const stop = svc.startAutoSync()
+    await vi.waitFor(() => expect(syncCalls).toBe(1))
+    await vi.waitFor(() => expect(svc.isSyncing()).toBe(false))
+    syncCalls = 0
+    flushes = 0
+
+    // تغییر کاربر در اپ + رفتن به پس‌زمینه: در پس‌زمینه sync شبکه‌ای اجرا نمی‌شود
+    pending = true
+    stateListeners.forEach((fn) => fn())
+    lc.triggerBackground()
+    await new Promise((r) => setTimeout(r, 30))
+    expect(syncCalls).toBe(0)
+
+    // بازگشت به پیش‌زمینه: اول flush محلی و سپس sync شبکه‌ای اجرا می‌شود
+    lc.triggerForeground()
+    await vi.waitFor(() => expect(flushes).toBe(1))
+    await vi.waitFor(() => expect(syncCalls).toBe(1))
+
+    stop()
+  })
 })

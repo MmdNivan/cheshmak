@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react'
-import { useAppState } from '../../app/state/hooks'
-import { J_MONTHS, parseISO, todayISO } from '../../core/jalali'
+import { useAppState, useToday } from '../../app/state/hooks'
+import { J_MONTHS, parseISO } from '../../core/jalali'
 import { eventList } from './domain/eventLogic'
 import { EventRow, EventSheet, QuickEvent } from './components/Event'
 
 /** تب رویدادها ( مناسبت‌ها ): فرم کامل + همه‌ی رویدادها، گروه‌بندی‌شده بر اساس ماه */
 export function EventsPage() {
   const { events } = useAppState()
-  const today = todayISO()
+  const today = useToday()
   const [openId, setOpenId] = useState<string | null>(null)
 
   const views = useMemo(() => eventList(events, today), [events, today])

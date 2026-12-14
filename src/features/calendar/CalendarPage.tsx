@@ -1,8 +1,8 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useAppState } from '../../app/state/hooks'
+import { useAppState, useToday } from '../../app/state/hooks'
 import { formatMonth } from '../../core/format'
-import { addDays, addMonths, dateFromISO, diffDays, J_WEEKDAYS, monthLength, parseISO, startOfWeek, todayISO, weekdayOf, type ISODate } from '../../core/jalali'
+import { addDays, addMonths, dateFromISO, diffDays, J_WEEKDAYS, monthLength, parseISO, startOfWeek, weekdayOf, type ISODate } from '../../core/jalali'
 import { EventRow, EventSheet, eventList } from '../events'
 import { TaskRow, TaskSheet } from '../tasks'
 
@@ -21,7 +21,7 @@ function monthCells(anchor: ISODate): { date: ISODate; inMonth: boolean }[] {
 export function CalendarPage() {
   const { tasks, lists: allLists, events } = useAppState()
   const lists = useMemo(() => allLists.filter((l) => !l.deleted), [allLists])
-  const today = todayISO()
+  const today = useToday()
   const [anchor, setAnchor] = useState<ISODate>(today)
   const [selected, setSelected] = useState<ISODate>(today)
   const [openId, setOpenId] = useState<string | null>(null)

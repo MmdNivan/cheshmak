@@ -2,6 +2,7 @@
 
 import { TimeoutError } from '../core/errors'
 import { createBackupService } from '../application/backupService'
+import { createTodayStore } from '../application/clock/todayStore'
 import { createReminderService } from '../application/reminderService'
 import { createStore } from '../application/state/appStore'
 import { createStatePersistence } from '../application/state/statePersistence'
@@ -168,6 +169,8 @@ const syncService = createSyncService<AppState>({
   },
 })
 
+const todayStore = createTodayStore({ lifecycle: platform.lifecycle })
+
 const reminderService = createReminderService<AppState>({
   getState: store.getState,
   subscribeState: store.subscribe,
@@ -196,6 +199,7 @@ const backupService = createBackupService<AppState>({
 export const appRuntime = {
   platform,
   store,
+  todayStore,
   repository,
   persistence,
   syncService,

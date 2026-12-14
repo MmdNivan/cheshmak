@@ -1,8 +1,8 @@
 import { CalendarDays, Flag, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { appRuntime } from '../../../app/bootstrap'
-import { useAppState } from '../../../app/state/hooks'
-import { addDays, todayISO, type ISODate } from '../../../core/jalali'
+import { useAppState, useToday } from '../../../app/state/hooks'
+import { addDays, type ISODate } from '../../../core/jalali'
 import { DatePick } from '../../../shared/ui/DatePick'
 import { PRIORITY_LABEL } from '../domain/recurrence'
 import type { Priority } from '../domain/types'
@@ -36,7 +36,7 @@ export function QuickAdd({ listId: fixedListId, defaultDue }: Props) {
   const [due, setDue] = useState<ISODate | undefined>(defaultDue)
   const [priority, setPriority] = useState<Priority>(0)
   const [picking, setPicking] = useState(false)
-  const today = todayISO()
+  const today = useToday()
   const tomorrow = addDays(today, 1)
 
   const add = () => {

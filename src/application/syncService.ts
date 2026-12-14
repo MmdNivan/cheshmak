@@ -179,6 +179,7 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
     startAutoSync() {
       let timer: ReturnType<typeof setTimeout> | undefined
       let disposed = false
+      let lastBackgroundAt: number | null = null
 
       const clearScheduled = () => {
         clearTimeout(timer)
@@ -229,9 +230,19 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
         if (disposed || !autoActive) return
         if (autoDirty || Date.now() - snap.lastSyncAt >= minIntervalMs) schedule('online')
       })
+      const unsubBg = deps.lifecycle.onBackground(() => {
+        if (disposed) return
+        lastBackgroundAt = Date.now()
+      })
       const unsubFg = deps.lifecycle.onForeground(() => {
         if (disposed || !autoActive) return
-        if (autoDirty || Date.now() - snap.lastSyncAt >= minIntervalMs) schedule('foreground')
+        const nowMs = Date.now()
+        const awayMs = lastBackgroundAt !== null ? nowMs - lastBackgroundAt : minIntervalMs
+        lastBackgroundAt = null
+        if (deps.hasPendingSave()) void deps.flushSave()
+        if (autoDirty || awayMs >= minIntervalMs || nowMs - snap.lastSyncAt >= minIntervalMs) {
+          schedule('foreground')
+        }
       })
 
       const startGen = configGen
@@ -255,6 +266,7 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
         clearScheduled()
         unsubState()
         unsubOnline()
+        unsubBg()
         unsubFg()
       }
     },

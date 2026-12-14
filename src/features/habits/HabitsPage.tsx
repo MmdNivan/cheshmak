@@ -1,7 +1,7 @@
 import { Bell, BellOff, CalendarClock, Check, Minus, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { appRuntime } from '../../app/bootstrap'
-import { useAppState } from '../../app/state/hooks'
+import { useAppState, useToday } from '../../app/state/hooks'
 import { addDays, dateFromISO, J_WEEKDAYS, J_WEEKDAYS_SHORT, startOfWeek, todayISO } from '../../core/jalali'
 import { PALETTE } from '../../core/sync'
 import { Checkbox } from '../../shared/ui/Checkbox'
@@ -12,9 +12,12 @@ import type { Habit, HabitChecks, HabitEvents } from './domain/types'
 
 export function HabitsPage() {
   const { habits: allHabits, habitChecks, habitEvents } = useAppState()
-  const habits = useMemo(() => allHabits.filter((h) => !h.deleted && !h.archived && !isFinished(h)), [allHabits])
+  const today = useToday()
+  const habits = useMemo(
+    () => allHabits.filter((h) => !h.deleted && !h.archived && !isFinished(h, today)),
+    [allHabits, today],
+  )
   const [form, setForm] = useState<Partial<Habit> | null>(null)
-  const today = todayISO()
 
   const openNew = () => setForm({ name: '', color: PALETTE[4], targetPerWeek: 7 })
 

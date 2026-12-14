@@ -1,8 +1,7 @@
 import { Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { appRuntime } from '../../app/bootstrap'
-import { useAppState } from '../../app/state/hooks'
-import { todayISO } from '../../core/jalali'
+import { useAppState, useToday } from '../../app/state/hooks'
 import { PALETTE } from '../../core/sync'
 import { QuickAdd } from './components/QuickAdd'
 import { TaskRow } from './components/TaskRow'
@@ -16,7 +15,7 @@ export function ListsPage() {
   const [adding, setAdding] = useState(false)
   const [newName, setNewName] = useState('')
   const [newColor, setNewColor] = useState<string>(PALETTE[0])
-  const today = todayISO()
+  const today = useToday()
   const list = lists.find((l) => l.id === selected)
   const items = useMemo(
     () => tasks

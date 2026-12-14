@@ -1,8 +1,7 @@
 import { Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { appRuntime } from '../../../app/bootstrap'
-import { useAppState } from '../../../app/state/hooks'
-import { todayISO } from '../../../core/jalali'
+import { useAppState, useToday } from '../../../app/state/hooks'
 import { Checkbox } from '../../../shared/ui/Checkbox'
 import { DatePick } from '../../../shared/ui/DatePick'
 import { Sheet } from '../../../shared/ui/Sheet'
@@ -34,7 +33,7 @@ export function TaskSheet({ task, onClose }: Props) {
   const lists = useMemo(() => allLists.filter((l) => !l.deleted), [allLists])
   const [subTitle, setSubTitle] = useState('')
   const patch = (p: Partial<Task>) => appRuntime.dispatch({ type: 'updateTask', id: task.id, patch: p })
-  const today = todayISO()
+  const today = useToday()
 
   const setRepeat = (on: boolean) =>
     patch(on ? { recurrence: { unit: 'day', interval: 1 }, recBase: task.dueDate ?? today } : { recurrence: undefined, recBase: undefined })
