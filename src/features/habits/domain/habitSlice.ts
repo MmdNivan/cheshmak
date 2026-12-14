@@ -1,0 +1,142 @@
+// ─── اسلایس reducer، merge و یادآورهای فیچر عادت‌ها ───────────────────────────
+
+import { now } from '../../../core/clock'
+import { isoFromDate, localTime } from '../../../core/jalali'
+import type { ReminderItem } from '../../../core/ports/notifications'
+import { addEvent, dailyTarget, isScheduled, todayCount } from './habitCore'
+import { isChecked } from './streaks'
+import { makeHabit, type Habit, type HabitChecks, type HabitEvents, type HabitsAction, type HabitsState } from './types'
+
+const touch = <T extends { updatedAt: number }>(x: T): T => ({ ...x, updatedAt: now() })
+
+export function habitsReducer(state: HabitsState, a: HabitsAction): HabitsState {
+  switch (a.type) {
+    case 'addHabit': {
+      const name = a.name.trim()
+      if (!name) return state
+      return {
+        ...state,
+        habits: [makeHabit({
+          name, color: a.color, targetPerWeek: a.targetPerWeek, reminderTime: a.reminderTime,
+          perDay: a.perDay, startDate: a.startDate, endDate: a.endDate, weekdays: a.weekdays,
+        }), ...state.habits],
+      }
+    }
+    case 'updateHabit':
+      return { ...state, habits: state.habits.map((h) => (h.id === a.id ? touch({ ...h, ...a.patch }) : h)) }
+    case 'deleteHabit':
+      // تیک‌ها و ضربه‌ها نگه داشته می‌شوند؛ خود رکوردِ deleted با updatedAt مانع زنده‌شدن عادت است
+      return { ...state, habits: state.habits.map((h) => (h.id === a.id ? touch({ ...h, deleted: true }) : h)) }
+    case 'toggleHabit': {
+      const prev: HabitChecks = state.habitChecks[a.id] ?? {}
+      const undone: HabitChecks = state.habitUndone[a.id] ?? {}
+      const next: HabitChecks = { ...prev }
+      const nextUndone: HabitChecks = { ...undone }
+      if (isChecked(prev, a.day)) {
+        delete next[a.day]
+        nextUndone[a.day] = now()
+      } else {
+        next[a.day] = now()
+        delete nextUndone[a.day]
+      }
+      return { ...state, habitChecks: { ...state.habitChecks, [a.id]: next }, habitUndone: { ...state.habitUndone, [a.id]: nextUndone } }
+    }
+    case 'logHabit': {
+      const habit = state.habits.find((h) => h.id === a.id)
+      if (!habit) return state
+      const prev: HabitEvents = state.habitEvents[a.id] ?? {}
+      const next: HabitEvents = { ...prev }
+      next[a.day] = addEvent(next[a.day], now(), a.delta, dailyTarget(habit))
+      return { ...state, habitEvents: { ...state.habitEvents, [a.id]: next } }
+    }
+  }
+}
+
+/**
+ * ادغام تیک‌های یک عادت. برای هر روز، « تیک » و « برداشتن تیک » با زمان‌شان مقایسه می‌شوند
+ * و اتفاق دیرتر برنده است.
+ */
+export function mergeHabitChecks(
+  checked: HabitChecks = {}, undone: HabitChecks = {},
+  rChecked: HabitChecks = {}, rUndone: HabitChecks = {},
+): { checked: HabitChecks; undone: HabitChecks } {
+  const checkedOut: HabitChecks = {}
+  const undoneOut: HabitChecks = {}
+  for (const day of new Set([...Object.keys(checked), ...Object.keys(rChecked), ...Object.keys(undone), ...Object.keys(rUndone)])) {
+    const yes = Math.max(checked[day] ?? 0, rChecked[day] ?? 0)
+    const no = Math.max(undone[day] ?? 0, rUndone[day] ?? 0)
+    if (yes > no) checkedOut[day] = yes
+    else if (no > 0) undoneOut[day] = no
+  }
+  return { checked: checkedOut, undone: undoneOut }
+}
+
+/** اجتماع رویدادهای ضربه‌ها: هر رویداد با « لحظه + دلتا » یکتاست */
+export function mergeEvents(a: HabitEvents[string] = [], b: HabitEvents[string] = []): HabitEvents[string] {
+  const seen = new Set<string>()
+  const out: HabitEvents[string] = []
+  for (const e of [...a, ...b]) {
+    const key = `${e.at}:${e.delta}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(e)
+  }
+  return out.sort((x, y) => x.at - y.at)
+}
+
+export function mergeHabitsSlice(local: HabitsState, remote: HabitsState): HabitsState {
+  const habitChecks: Record<string, HabitChecks> = {}
+  const habitUndone: Record<string, HabitChecks> = {}
+  for (const id of new Set([
+    ...Object.keys(local.habitChecks), ...Object.keys(remote.habitChecks),
+    ...Object.keys(local.habitUndone), ...Object.keys(remote.habitUndone),
+  ])) {
+    const m = mergeHabitChecks(local.habitChecks[id], local.habitUndone[id], remote.habitChecks[id], remote.habitUndone[id])
+    habitChecks[id] = m.checked
+    habitUndone[id] = m.undone
+  }
+
+  const habitEvents: Record<string, HabitEvents> = {}
+  for (const id of new Set([...Object.keys(local.habitEvents), ...Object.keys(remote.habitEvents)])) {
+    const ha = local.habitEvents[id] ?? {}
+    const hb = remote.habitEvents[id] ?? {}
+    const merged: HabitEvents = {}
+    for (const day of new Set([...Object.keys(ha), ...Object.keys(hb)])) merged[day] = mergeEvents(ha[day], hb[day])
+    habitEvents[id] = merged
+  }
+
+  return {
+    habits: [...local.habits, ...remote.habits].reduce<Habit[]>((acc, h) => {
+      const idx = acc.findIndex((x) => x.id === h.id)
+      if (idx === -1) acc.push(h)
+      else if (h.updatedAt >= acc[idx].updatedAt) acc[idx] = h
+      return acc
+    }, []),
+    habitChecks,
+    habitUndone,
+    habitEvents,
+  }
+}
+
+const SOON_MS = 60_000
+
+/** یادآورهای عادت‌های فعال امروز که هنوز به هدف روزانه نرسیده‌اند */
+export function selectHabitReminders(state: HabitsState, nowDate: Date = new Date()): ReminderItem[] {
+  const today = isoFromDate(nowDate)
+  const nowMs = nowDate.getTime()
+  const out: ReminderItem[] = []
+
+  for (const h of state.habits) {
+    if (h.deleted || h.archived || !h.reminderTime) continue
+    if (h.startDate && today < h.startDate) continue
+    if (h.endDate && today > h.endDate) continue
+    if (!isScheduled(h, today)) continue
+    const count = todayCount(h, state.habitChecks[h.id], state.habitEvents[h.id], today)
+    if (count >= dailyTarget(h)) continue
+    const at = localTime(today, h.reminderTime).getTime()
+    if (at <= nowMs + SOON_MS) {
+      out.push({ key: `habit:${h.id}:${today}`, title: h.name, body: 'امروز این عادت را انجام دادی؟', at })
+    }
+  }
+  return out
+}

@@ -1,10 +1,10 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import './styles.css'
-import { App } from './App'
-import { initStore } from './lib/appStore'
+import './shared/styles/styles.css'
+import { App } from './app/App'
+import { appRuntime } from './app/bootstrap'
 
-void initStore()
+void appRuntime.persistence.init()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
