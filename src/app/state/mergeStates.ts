@@ -67,10 +67,11 @@ export function normalizeAppState(raw: Record<string, unknown>): AppState {
   }
 }
 
-/** سریالایز state برای ذخیره روی دیسک و گیت‌هاب ( با حفظ سازگاری نسخه‌ی ۱ ) */
-export function serializeAppState(state: AppState): AppState & { occasions: AppEvent[] } {
+/** سریالایز state برای ذخیره روی دیسک و گیت‌هاب ( بدون تکرار کلید؛ سازگار با نسخه‌ی ۱ ) */
+export function serializeAppState(state: AppState): Omit<AppState, 'events'> & { occasions: AppEvent[] } {
+  const { events, ...rest } = state
   return {
-    ...state,
-    occasions: state.events,
+    ...rest,
+    occasions: events,
   }
 }

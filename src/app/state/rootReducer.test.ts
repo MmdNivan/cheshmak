@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mergeStates, normalizeAppState, sameData } from './mergeStates'
+import { mergeStates, normalizeAppState, sameData, serializeAppState } from './mergeStates'
 import { emptyState, rootReducer } from './rootReducer'
 import type { AppState } from './types'
 
@@ -67,6 +67,21 @@ describe('normalizeAppState', () => {
     expect(n.events).toEqual([])
     expect(n.habitEvents).toEqual({})
     expect(n.habitUndone).toEqual({})
+  })
+
+  it('serializes events under occasions without duplicating the array', () => {
+    const s = normalizeAppState({
+      schemaVersion: 1,
+      lists: [],
+      tasks: [],
+      habits: [],
+      habitChecks: {},
+      occasions: [{ id: 'e1', title: 'تولد', date: '1385-06-22', repeatYear: true, createdAt: 1, updatedAt: 1, deleted: false }],
+    })
+    const raw = serializeAppState(s)
+    expect('events' in raw).toBe(false)
+    expect(raw.occasions).toHaveLength(1)
+    expect(normalizeAppState(raw).events).toEqual(s.events)
   })
 })
 
