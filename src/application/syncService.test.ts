@@ -4,9 +4,10 @@ import type { ConfigStore } from '../core/ports/storage'
 import type { SyncOutcome } from '../infrastructure/sync/syncRunner'
 import { createSyncService } from './syncService'
 
-function memoryConfig(initial: Record<string, string> = {}): ConfigStore {
+function memoryConfig(initial: Record<string, string> = {}): ConfigStore & { map: Map<string, string> } {
   const map = new Map(Object.entries(initial))
   return {
+    map,
     get: async (k) => map.get(k) ?? null,
     set: async (k, v) => { map.set(k, v) },
     remove: async (k) => { map.delete(k) },
@@ -17,18 +18,20 @@ function fakeLifecycle() {
   let online = true
   const onlineFns = new Set<() => void>()
   const fgFns = new Set<() => void>()
+  const bgFns = new Set<() => void>()
   const lifecycle: LifecyclePort = {
     isOnline: () => online,
     onOnline: (h) => { onlineFns.add(h); return () => { onlineFns.delete(h) } },
     onOffline: () => () => {},
     onForeground: (h) => { fgFns.add(h); return () => { fgFns.delete(h) } },
-    onBackground: () => () => {},
+    onBackground: (h) => { bgFns.add(h); return () => { bgFns.delete(h) } },
     onBack: () => () => {},
   }
   return {
     lifecycle,
     triggerOnline: () => { online = true; onlineFns.forEach((f) => f()) },
     triggerForeground: () => { fgFns.forEach((f) => f()) },
+    triggerBackground: () => { bgFns.forEach((f) => f()) },
   }
 }
 
@@ -45,7 +48,7 @@ describe('createSyncService', () => {
       subscribeState: () => () => {},
       hasPendingSave: () => false,
       flushSave: async () => {},
-      runSync: async (): Promise<SyncOutcome> => { calls++; return { kind: 'noop' } },
+      runSync: async (): Promise<SyncOutcome> => ({ kind: 'noop' }),
     })
     const res = await svc.syncNow()
     expect(res.ok).toBe(false)
@@ -144,5 +147,101 @@ describe('createSyncService', () => {
     resolveSync({ kind: 'noop' })
     await new Promise((r) => setTimeout(r, 40))
     expect(calls).toBe(1)
+  })
+
+  it('activates auto-sync dynamically on config save without duplicate subscriptions, guards config changes, and stops on removal', async () => {
+    const config = memoryConfig()
+    const lc = fakeLifecycle()
+    const stateListeners = new Set<() => void>()
+    let subscribeCalls = 0
+
+    // بخش ۱: شروع بدون تنظیمات ← ذخیره‌ی تنظیمات بدون رفرش autoSync را فعال می‌کند و subscription تکراری نمی‌سازد
+    let syncCalls = 0
+    const svc = createSyncService({
+      config,
+      hasConfig: async () => config.map.has('gh'),
+      lifecycle: lc.lifecycle,
+      logger: { debug() {}, warn() {}, error() {} },
+      minIntervalMs: 10,
+      retryDelayMs: 10,
+      getState: () => ({}),
+      subscribeState: (fn) => {
+        subscribeCalls++
+        stateListeners.add(fn)
+        return () => { stateListeners.delete(fn) }
+      },
+      hasPendingSave: () => false,
+      flushSave: async () => {},
+      runSync: async () => {
+        void syncCalls
+        syncCalls++
+        return { kind: 'noop' }
+      },
+    })
+
+    const stop = svc.startAutoSync()
+    expect(subscribeCalls).toBe(1)
+    await new Promise((r) => setTimeout(r, 25))
+    expect(syncCalls).toBe(0)
+
+    config.map.set('gh', 'ok')
+    const r1 = await svc.notifyConfigChanged()
+    expect(r1.ok).toBe(true)
+    expect(syncCalls).toBe(1)
+    expect(subscribeCalls).toBe(1)
+    stop()
+
+    // بخش ۲: تغییر توکن حین sync ( محافظت configGen + منع اجرای موازی ) و توقف کامل پس از حذف تنظیمات
+    const resolvers: Array<(o: SyncOutcome) => void> = []
+    let capturedStale: (() => boolean) | null = null
+    let controlledCalls = 0
+    const svc2 = createSyncService({
+      config,
+      hasConfig: async () => config.map.has('gh'),
+      lifecycle: lc.lifecycle,
+      logger: { debug() {}, warn() {}, error() {} },
+      minIntervalMs: 10,
+      retryDelayMs: 10,
+      getState: () => ({}),
+      subscribeState: () => () => {},
+      hasPendingSave: () => false,
+      flushSave: async () => {},
+      runSync: ({ isStale }) => {
+        controlledCalls++
+        capturedStale = isStale
+        return new Promise<SyncOutcome>((r) => { resolvers.push(r) })
+      },
+    })
+
+    const stop2 = svc2.startAutoSync()
+    config.map.set('gh', 'token-1')
+    const pOld = svc2.notifyConfigChanged()
+    await vi.waitFor(() => expect(controlledCalls).toBe(1))
+
+    // تغییر توکن حین اجرا: isStale باید true شود و درخواست دوم هم‌زمان اجرا نشود
+    config.map.set('gh', 'token-2')
+    const pNew = svc2.notifyConfigChanged()
+    await Promise.resolve()
+    expect(capturedStale!()).toBe(true)
+    expect(controlledCalls).toBe(1)
+
+    resolvers.shift()!({ kind: 'stale' })
+    expect((await pOld).ok).toBe(false)
+    await vi.waitFor(() => expect(controlledCalls).toBe(2))
+    expect(capturedStale!()).toBe(false)
+    resolvers.shift()!({ kind: 'pushed' })
+    const rNew = await pNew
+    expect(rNew.ok).toBe(true)
+
+    // حذف تنظیمات: syncهای بعدی ( حتی با online / foreground ) متوقف می‌شوند
+    config.map.delete('gh')
+    await svc2.notifyConfigChanged()
+    expect(svc2.getSnapshot().status).toBe('idle')
+    lc.triggerOnline()
+    lc.triggerForeground()
+    await new Promise((r) => setTimeout(r, 30))
+    expect(controlledCalls).toBe(2)
+
+    stop2()
   })
 })

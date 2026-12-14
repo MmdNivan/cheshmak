@@ -1,5 +1,6 @@
 // ─── Composition Root: تنها محل ساخت و سیم‌کشی وابستگی‌های پلتفرم، Infra و App ─
 
+import { TimeoutError } from '../core/errors'
 import { createBackupService } from '../application/backupService'
 import { createReminderService } from '../application/reminderService'
 import { createStore } from '../application/state/appStore'
@@ -109,7 +110,7 @@ async function hasGithubConfig(): Promise<boolean> {
   return (await getGithubConfig()) !== null
 }
 
-export type GithubTestResult = 'ok' | 'empty' | 'auth' | 'rate' | 'error'
+export type GithubTestResult = 'ok' | 'empty' | 'auth' | 'rate' | 'timeout' | 'error'
 
 /** بررسی اتصال بدون نوشتن: اول وجود ریپو و دسترسی، سپس وجود فایل داده */
 export async function testGithubConnection(c: GithubConfig): Promise<GithubTestResult> {
@@ -121,6 +122,7 @@ export async function testGithubConnection(c: GithubConfig): Promise<GithubTestR
     if (e instanceof NotFoundError) return 'empty'
     if (e instanceof AuthError) return 'auth'
     if (e instanceof RateLimitError) return 'rate'
+    if (e instanceof TimeoutError) return 'timeout'
     return 'error'
   }
 }
@@ -129,14 +131,13 @@ const syncService = createSyncService<AppState>({
   config: platform.config,
   lifecycle: platform.lifecycle,
   logger: platform.logger,
-  configKey: GITHUB_META_KEY,
   hasConfig: hasGithubConfig,
   getState: store.getState,
   subscribeState: store.subscribe,
   isApplyingSync: () => applyingSync,
   hasPendingSave: persistence.hasPendingSave,
   flushSave: persistence.flushSave,
-  runSync: async () => {
+  runSync: async ({ isStale }) => {
     if (repository.isReadOnly) {
       return { kind: 'failed', message: 'نسخه‌ی داده‌ی محلی جدیدتر از این برنامه است؛ ابتدا برنامه را به‌روزرسانی کن' }
     }
@@ -151,6 +152,7 @@ const syncService = createSyncService<AppState>({
         sameData,
       },
       getLocal: store.getState,
+      isStale,
       apply: (next) => {
         applyingSync = true
         try {

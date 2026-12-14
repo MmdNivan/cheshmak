@@ -2,7 +2,15 @@
 // همه‌ی داده یک فایل JSON در یک ریپوی خصوصی است. نوشتن با sha انجام می‌شود تا
 // تغییر دستگاه دیگر بی‌صدا بازنویسی نشود.
 
-import { AuthError, ConflictError, NotFoundError, RateLimitError, UnprocessableError } from '../../../core/errors'
+import {
+  AuthError,
+  ConflictError,
+  NotFoundError,
+  RateLimitError,
+  ServerError,
+  TimeoutError,
+  UnprocessableError,
+} from '../../../core/errors'
 
 export interface GithubConfig {
   owner: string
@@ -14,6 +22,13 @@ export interface GithubConfig {
   token: string
 }
 
+export interface GithubTimeouts {
+  /** مهلت درخواست‌های خواندن ( checkRepo / pull ) به میلی‌ثانیه */
+  readMs?: number
+  /** مهلت درخواست نوشتن ( push ) به میلی‌ثانیه */
+  writeMs?: number
+}
+
 export interface RemoteFile {
   /** محتوای فایل ( متن UTF-8 ) */
   content: string
@@ -22,22 +37,59 @@ export interface RemoteFile {
 }
 
 const API = 'https://api.github.com'
+const DEFAULT_READ_TIMEOUT_MS = 15_000
+const DEFAULT_WRITE_TIMEOUT_MS = 30_000
 
 function apiUrl(c: GithubConfig, endpoint: string): string {
   return `${API}/repos/${c.owner}/${c.repo}/${endpoint}`
 }
 
-async function request(c: GithubConfig, endpoint: string, init: RequestInit = {}): Promise<Response> {
-  return fetch(apiUrl(c, endpoint), {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${c.token}`,
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      'Content-Type': 'application/json',
-      ...init.headers,
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+
+  const externalSignal = init.signal
+  const onExternalAbort = () => controller.abort()
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort()
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } catch (e) {
+    if (timedOut) throw new TimeoutError()
+    throw e
+  } finally {
+    clearTimeout(timer)
+    externalSignal?.removeEventListener('abort', onExternalAbort)
+  }
+}
+
+async function request(
+  c: GithubConfig,
+  endpoint: string,
+  init: RequestInit = {},
+  timeoutMs = DEFAULT_READ_TIMEOUT_MS,
+): Promise<Response> {
+  return fetchWithTimeout(
+    apiUrl(c, endpoint),
+    {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${c.token}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'Content-Type': 'application/json',
+        ...init.headers,
+      },
     },
-  })
+    timeoutMs,
+  )
 }
 
 async function readErrorBody(res: Response): Promise<{ message?: string }> {
@@ -56,7 +108,7 @@ function parseRateLimitReset(res: Response): number | undefined {
   return Number.isFinite(sec) && sec > 0 ? sec * 1000 : undefined
 }
 
-/** نگاشت خطاهای مشترک GitHub با تفکیک 401، 403 دسترسی، 403 محدودیت درخواست و 422 */
+/** نگاشت خطاهای مشترک GitHub با تفکیک 401، 403 دسترسی، 403/429 محدودیت، 409، 422 و 5xx */
 async function throwForStatus(res: Response, context: 'repo' | 'pull' | 'push'): Promise<never> {
   const body = await readErrorBody(res)
   const msg = body.message
@@ -79,6 +131,9 @@ async function throwForStatus(res: Response, context: 'repo' | 'pull' | 'push'):
   if (res.status === 422) {
     throw new UnprocessableError(msg ? `GitHub: ${msg}` : undefined)
   }
+  if (res.status >= 500) {
+    throw new ServerError(res.status, msg ? `GitHub (${res.status}): ${msg}` : undefined)
+  }
   throw new Error(msg ? `GitHub: ${msg}` : `GitHub: HTTP ${res.status}`)
 }
 
@@ -99,14 +154,19 @@ export function toBase64Utf8(text: string): string {
 }
 
 /** بررسی وجود ریپو و معتبر بودن دسترسی ( برای رفع ابهام 404 در تست اتصال ) */
-export async function checkRepo(c: GithubConfig): Promise<void> {
-  const res = await request(c, '')
+export async function checkRepo(c: GithubConfig, timeouts: GithubTimeouts = {}): Promise<void> {
+  const res = await request(c, '', {}, timeouts.readMs ?? DEFAULT_READ_TIMEOUT_MS)
   if (!res.ok) await throwForStatus(res, 'repo')
 }
 
 /** خواندن فایل داده؛ اگر نباشد NotFoundError */
-export async function pull(c: GithubConfig): Promise<RemoteFile> {
-  const res = await request(c, `contents/${c.path}?ref=${encodeURIComponent(c.branch)}`)
+export async function pull(c: GithubConfig, timeouts: GithubTimeouts = {}): Promise<RemoteFile> {
+  const res = await request(
+    c,
+    `contents/${c.path}?ref=${encodeURIComponent(c.branch)}`,
+    {},
+    timeouts.readMs ?? DEFAULT_READ_TIMEOUT_MS,
+  )
   if (!res.ok) await throwForStatus(res, 'pull')
   const data = (await res.json()) as { content?: string; sha: string; encoding?: string }
   if (data.encoding === 'none' || !data.content) {
@@ -116,16 +176,27 @@ export async function pull(c: GithubConfig): Promise<RemoteFile> {
 }
 
 /** نوشتن فایل داده؛ sha نسخه‌ای که خوانده‌ایم را بدهید تا تغییر دیگری بازنویسی نشود */
-export async function push(c: GithubConfig, content: string, sha: string | undefined, message = 'sync: update state'): Promise<RemoteFile> {
-  const res = await request(c, `contents/${c.path}`, {
-    method: 'PUT',
-    body: JSON.stringify({
-      message,
-      content: toBase64Utf8(content),
-      branch: c.branch,
-      ...(sha ? { sha } : {}),
-    }),
-  })
+export async function push(
+  c: GithubConfig,
+  content: string,
+  sha: string | undefined,
+  message = 'sync: update state',
+  timeouts: GithubTimeouts = {},
+): Promise<RemoteFile> {
+  const res = await request(
+    c,
+    `contents/${c.path}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        message,
+        content: toBase64Utf8(content),
+        branch: c.branch,
+        ...(sha ? { sha } : {}),
+      }),
+    },
+    timeouts.writeMs ?? DEFAULT_WRITE_TIMEOUT_MS,
+  )
   if (!res.ok) await throwForStatus(res, 'push')
   const data = (await res.json()) as { content: { sha: string } }
   return { content, sha: data.content.sha }

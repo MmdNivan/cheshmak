@@ -1,5 +1,5 @@
 // ─── سرویس همگام‌سازی خودکار ( مستقل از React و جزئیات GitHub/DOM ) ────────────
-// الگوی single-flight با صفِ دورِ بعدی ( trailing rerun ):
+// الگوی single-flight با صفِ دورِ بعدی ( trailing rerun ) و محافظت نسل تنظیمات ( configGen ):
 // اگر حین اجرای sync تغییری رخ دهد یا درخواست تازه‌ای برسد، هم‌زمان sync دوم
 // اجرا نمی‌شود و به‌جایش بلافاصله پس از پایان sync فعلی یک دور تکمیلی زمان‌بندی می‌شود.
 
@@ -22,6 +22,8 @@ export interface SyncService {
   subscribe(listener: () => void): () => void
   isSyncing(): boolean
   syncNow(options?: { silent?: boolean }): Promise<{ ok: boolean; message: string }>
+  /** اطلاع تغییر یا قطع تنظیمات GitHub بدون نیاز به رفرش یا ساخت subscription تکراری */
+  notifyConfigChanged(): Promise<{ ok: boolean; message: string }>
   /** شروع همگام‌سازی خودکار پس از بارگذاری اولیه‌ی داده‌ها */
   startAutoSync(): () => void
 }
@@ -42,7 +44,8 @@ export interface SyncServiceDeps<TState> {
   isApplyingSync?: () => boolean
   hasPendingSave(): boolean
   flushSave(): Promise<void>
-  runSync(): Promise<SyncOutcome>
+  /** آیا نسل تنظیمات عوض شده و نباید نتیجه‌ی کهنه اعمال شود؟ */
+  runSync(ctx: { isStale: () => boolean }): Promise<SyncOutcome>
 }
 
 export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncService {
@@ -72,21 +75,35 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
 
   let inFlight: Promise<{ ok: boolean; message: string }> | null = null
   let rerunRequested = false
+  let configGen = 0
+  let changeSeq = 0
+  let autoActive = false
+  let autoDirty = false
   let onSettled: ((forced?: boolean) => void) | null = null
+  let onClearTimer: (() => void) | null = null
 
-  const execute = async (options: { silent?: boolean }): Promise<{ ok: boolean; message: string }> => {
+  const execute = async (
+    options: { silent?: boolean },
+    gen: number,
+  ): Promise<{ ok: boolean; message: string }> => {
+    const startSeq = changeSeq
     setSnap({ status: 'syncing', message: '' })
     try {
-      const outcome = await deps.runSync()
+      const outcome = await deps.runSync({ isStale: () => gen !== configGen })
+      if (gen !== configGen || outcome.kind === 'stale') {
+        return { ok: false, message: '' }
+      }
       if (outcome.kind === 'failed') {
         setSnap({ status: 'error', message: outcome.message })
         if (!options.silent) deps.logger.warn('همگام‌سازی ناموفق بود', outcome.message)
         return { ok: false, message: outcome.message }
       }
+      if (changeSeq === startSeq) autoDirty = false
       const message = outcome.kind === 'noop' ? 'به‌روز' : 'همگام شد'
       setSnap({ status: 'ok', message, lastSyncAt: Date.now() })
       return { ok: true, message }
     } catch (e) {
+      if (gen !== configGen) return { ok: false, message: '' }
       const message = e instanceof Error ? e.message : 'خطای ناشناخته'
       setSnap({ status: 'error', message })
       if (!options.silent) deps.logger.warn('همگام‌سازی ناموفق بود', e)
@@ -105,11 +122,13 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
     })
     inFlight = outer
     rerunRequested = false
+    const gen = configGen
 
     void hasConfig()
       .then((ok) => {
         if (!ok) return { ok: false, message: 'گیت‌هاب تنظیم نشده' }
-        return execute(options)
+        if (gen !== configGen) return { ok: false, message: '' }
+        return execute(options, gen)
       })
       .then((result) => {
         if (inFlight === outer) inFlight = null
@@ -122,6 +141,29 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
     return outer
   }
 
+  const notifyConfigChanged = async (): Promise<{ ok: boolean; message: string }> => {
+    const myGen = ++configGen
+    onClearTimer?.()
+    const ok = await hasConfig()
+    // اگر حین بررسی ناهمگام، تغییر تنظیمات تازه‌تری رسده، این درخواست کهنه است
+    if (myGen !== configGen) return { ok: false, message: '' }
+    if (!ok) {
+      autoActive = false
+      autoDirty = false
+      setSnap({ status: 'idle', message: '', lastSyncAt: 0 })
+      return { ok: true, message: '' }
+    }
+    autoActive = true
+    autoDirty = true
+    // اگر sync قبلی هنوز در جریان است، صبر می‌کنیم تمام شود و بعد با نسل تازه یک دور اجرا می‌کنیم
+    const prev = inFlight
+    if (prev) {
+      await prev
+      if (myGen !== configGen || inFlight) return { ok: false, message: '' }
+    }
+    return syncNow()
+  }
+
   return {
     getSnapshot: () => snap,
     subscribe(listener) {
@@ -132,23 +174,27 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
     },
     isSyncing: () => inFlight !== null,
     syncNow,
+    notifyConfigChanged,
 
     startAutoSync() {
       let timer: ReturnType<typeof setTimeout> | undefined
-      let last = 0
       let disposed = false
-      let dirty = false
-      let active = false
 
-      const schedule = (reason: 'startup' | 'change' | 'online' | 'foreground' | 'rerun') => {
-        if (disposed || !active) return
-        if (reason === 'change' || reason === 'rerun') dirty = true
+      const clearScheduled = () => {
         clearTimeout(timer)
+        timer = undefined
+      }
+      onClearTimer = clearScheduled
+
+      const schedule = (reason: 'startup' | 'config' | 'change' | 'online' | 'foreground' | 'rerun') => {
+        if (disposed || !autoActive) return
+        if (reason === 'change' || reason === 'rerun' || reason === 'config') autoDirty = true
+        clearScheduled()
         const wait = reason === 'change' || reason === 'rerun'
-          ? Math.max(retryDelayMs, minIntervalMs - (Date.now() - last))
+          ? Math.max(retryDelayMs, minIntervalMs - (Date.now() - snap.lastSyncAt))
           : 0
         timer = setTimeout(() => {
-          if (disposed || !active) return
+          if (disposed || !autoActive) return
           if (inFlight) {
             rerunRequested = true
             return
@@ -158,47 +204,55 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
             timer = setTimeout(() => schedule('rerun'), retryDelayMs)
             return
           }
-          dirty = false
-          last = Date.now()
           void syncNow({ silent: reason === 'startup' })
         }, wait)
       }
 
       onSettled = (forced) => {
-        if (!disposed && active && (forced || dirty || deps.hasPendingSave())) {
+        if (!disposed && autoActive && (forced || autoDirty || deps.hasPendingSave())) {
           schedule('rerun')
         }
       }
 
-      void hasConfig().then((ok) => {
-        if (disposed || !ok) return
-        active = true
-        last = Date.now()
-        void syncNow({ silent: true })
-      })
-
+      // شنونده‌ها فقط یک‌بار ثبت می‌شوند؛ تغییر توکن یا ذخیره‌ی تنظیمات subscription تکراری نمی‌سازد
       const unsubState = deps.subscribeState(() => {
-        if (!active || deps.isApplyingSync?.()) return
-        // تغییرات کاربر حین sync پرچم dirty را روشن می‌کند تا پس از اتمام، دور بعدی اجرا شود
+        if (disposed || !autoActive || deps.isApplyingSync?.()) return
+        changeSeq++
+        autoDirty = true
         if (inFlight) {
-          dirty = true
           rerunRequested = true
           return
         }
         schedule('change')
       })
-      const unsubOnline = deps.lifecycle.onOnline(() => schedule('online'))
+      const unsubOnline = deps.lifecycle.onOnline(() => {
+        if (disposed || !autoActive) return
+        if (autoDirty || Date.now() - snap.lastSyncAt >= minIntervalMs) schedule('online')
+      })
       const unsubFg = deps.lifecycle.onForeground(() => {
-        if (Date.now() - last >= minIntervalMs) schedule('foreground')
+        if (disposed || !autoActive) return
+        if (autoDirty || Date.now() - snap.lastSyncAt >= minIntervalMs) schedule('foreground')
+      })
+
+      const startGen = configGen
+      void hasConfig().then((ok) => {
+        if (disposed || !ok || startGen !== configGen) return
+        autoActive = true
+        if (inFlight) {
+          rerunRequested = true
+          return
+        }
+        void syncNow({ silent: true })
       })
 
       return () => {
         disposed = true
-        active = false
+        autoActive = false
         onSettled = null
+        onClearTimer = null
         rerunRequested = false
-        dirty = false
-        clearTimeout(timer)
+        autoDirty = false
+        clearScheduled()
         unsubState()
         unsubOnline()
         unsubFg()

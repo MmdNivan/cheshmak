@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AuthError, ConflictError, NotFoundError, RateLimitError, SchemaVersionError, UnprocessableError } from '../../core/errors'
+import { AuthError, ConflictError, NotFoundError, RateLimitError, SchemaVersionError, ServerError, TimeoutError, UnprocessableError } from '../../core/errors'
 import { createMigrator, migrateAppState } from '../storage/migrations'
 import type { MigrationStep } from '../storage/migrations'
 import { describeError, runSync, type SyncCodec } from './syncRunner'
@@ -215,6 +215,64 @@ describe('runSync', () => {
     await runSync({ codec: makeCodec(), getLocal: () => local, apply: (s) => { local = s }, read: remote.read, write: remote.write })
     expect(local.items[0].deleted).toBe(true)
   })
+
+  it('re-reads remote after an ambiguous push timeout and succeeds without writing again when remote already persisted', async () => {
+    let local: FakeState = { schemaVersion: 1, items: [item('a')] }
+    const remote = fakeRemote({ schemaVersion: 1, items: [] })
+    let writes = 0
+    const write = async (json: string, sha: string | undefined) => {
+      writes++
+      if (writes === 1) {
+        // سرور ذخیره کرده ولی پاسخ به دلیل قطع شبکه به کلاینت نرسیده است
+        await remote.write(json, sha)
+        throw new TimeoutError()
+      }
+      return remote.write(json, sha)
+    }
+
+    const out = await runSync({
+      codec: makeCodec(),
+      getLocal: () => local,
+      apply: (s) => { local = s },
+      read: remote.read,
+      write,
+    })
+
+    expect(out.kind).toBe('pushed')
+    expect(writes).toBe(1)
+    expect(remote.log).toEqual(['read', 'write', 'read'])
+  })
+
+  it('re-reads remote after an ambiguous push network/5xx error and pushes with fresh sha when remote did not persist', async () => {
+    let local: FakeState = { schemaVersion: 1, items: [item('a')] }
+    const remote = fakeRemote({ schemaVersion: 1, items: [] })
+    let writes = 0
+    const seenShas: Array<string | undefined> = []
+    const write = async (json: string, sha: string | undefined) => {
+      writes++
+      seenShas.push(sha)
+      if (writes === 1) {
+        // دستگاه دیگری هم‌زمان نوشته و پاسخ این کلاینت با خطای ۵۰۲ قطع شده است
+        await remote.write(JSON.stringify({ schemaVersion: 1, items: [item('b')] }), sha)
+        throw new ServerError(502)
+      }
+      return remote.write(json, sha)
+    }
+
+    const out = await runSync({
+      codec: makeCodec(),
+      getLocal: () => local,
+      apply: (s) => { local = s },
+      read: remote.read,
+      write,
+    })
+
+    expect(out.kind).toBe('pushed')
+    expect(writes).toBe(2)
+    expect(seenShas).toEqual(['v0', 'v1'])
+    expect(local.items.map((x) => x.id).sort()).toEqual(['a', 'b'])
+    expect((remote.get() as FakeState).items.map((x) => x.id).sort()).toEqual(['a', 'b'])
+  })
 })
 
 describe('describeError', () => {
@@ -224,6 +282,8 @@ describe('describeError', () => {
     expect(describeError(new UnprocessableError('حجم زیاد'))).toBe('حجم زیاد')
     expect(describeError(new AuthError('توکن منقضی است'))).toBe('توکن منقضی است')
     expect(describeError(new RateLimitError())).toMatch(/محدودیت/)
+    expect(describeError(new TimeoutError())).toMatch(/ناتمام/)
+    expect(describeError(new ServerError(503))).toMatch(/سرور/)
     expect(describeError(new SchemaVersionError(2, 1))).toMatch(/جدیدتر/)
     expect(describeError(new TypeError('Failed to fetch'))).toMatch(/اینترنت/)
     expect(describeError(new SyntaxError('bad'))).toMatch(/معتبر/)

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AuthError, ConflictError, NotFoundError, RateLimitError, UnprocessableError } from '../../../core/errors'
+import { AuthError, ConflictError, NotFoundError, RateLimitError, ServerError, TimeoutError, UnprocessableError } from '../../../core/errors'
 import { checkRepo, fromBase64Utf8, pull, push, toBase64Utf8, type GithubConfig } from './githubClient'
 
 const cfg: GithubConfig = {
@@ -69,5 +69,26 @@ describe('githubClient error classification', () => {
 
     vi.stubGlobal('fetch', vi.fn(async () => mockResponse(422, { message: 'File too large' })))
     await expect(push(cfg, '{}', 'sha1')).rejects.toThrow('GitHub: File too large')
+
+    vi.stubGlobal('fetch', vi.fn(async () => mockResponse(502, { message: 'Bad Gateway' })))
+    await expect(push(cfg, '{}', 'sha1')).rejects.toThrow(ServerError)
+  })
+
+  it('aborts stalled requests with TimeoutError using distinct read/write timeouts', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const err = new Error('Aborted')
+            err.name = 'AbortError'
+            reject(err)
+          })
+        }),
+      ),
+    )
+
+    await expect(pull(cfg, { readMs: 20 })).rejects.toThrow(TimeoutError)
+    await expect(push(cfg, '{}', undefined, 'msg', { writeMs: 25 })).rejects.toThrow(TimeoutError)
   })
 })

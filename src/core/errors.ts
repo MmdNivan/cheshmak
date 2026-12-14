@@ -51,6 +51,25 @@ export class StorageError extends Error {
   }
 }
 
+/** اتمام مهلت درخواست شبکه ( AbortController timeout ) */
+export class TimeoutError extends Error {
+  constructor(message = 'درخواست به دلیل کندی یا قطعی اینترنت ناتمام ماند') {
+    super(message)
+    this.name = 'TimeoutError'
+  }
+}
+
+/** خطای موقت سمت سرور ( 5xx )؛ نتیجه‌ی عملیات نوشتن ممکن است مبهم باشد */
+export class ServerError extends Error {
+  readonly status: number
+
+  constructor(status: number, message = 'خطای موقت سرور گیت‌هاب؛ کمی بعد دوباره تلاش کن') {
+    super(message)
+    this.name = 'ServerError'
+    this.status = status
+  }
+}
+
 /** نسخه‌ی اسکیمای داده از نسخه‌ی پشتیبانی‌شده‌ی این برنامه جدیدتر است */
 export class SchemaVersionError extends Error {
   readonly foundVersion: number

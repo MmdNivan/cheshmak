@@ -9,6 +9,7 @@ const TEST_LABEL: Record<GithubTestResult, string> = {
   empty: 'اتصال برقرار است؛ فایل داده هنوز نیست ( با اولین همگام‌سازی ساخته می‌شود )',
   auth: 'ریپو پیدا نشد یا توکن منقضی/بی‌دسترسی است',
   rate: 'محدودیت تعداد درخواست گیت‌هاب اعمال شده؛ کمی بعد دوباره تلاش کن',
+  timeout: 'پاسخ گیت‌هاب بیش از حد طول کشید؛ اتصال اینترنت را بررسی کن و دوباره تلاش کن',
   error: 'اتصال برقرار نشد ( اینترنت یا نام ریپو را بررسی کن )',
 }
 
@@ -64,12 +65,13 @@ export function GithubSection() {
     await saveGithubConfig(cfg)
     setSaved(cfg)
     setTest(null)
-    const res = await appRuntime.syncService.syncNow()
-    if (!res.ok) setNotice(res.message)
+    const res = await appRuntime.syncService.notifyConfigChanged()
+    if (!res.ok && res.message) setNotice(res.message)
   }
 
   const disconnect = async () => {
     await saveGithubConfig(null)
+    await appRuntime.syncService.notifyConfigChanged()
     setSaved(null)
     setOwner('')
     setRepo('')

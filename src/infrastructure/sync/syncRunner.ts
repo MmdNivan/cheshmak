@@ -1,7 +1,17 @@
 // ─── جریان همگام‌سازی به‌صورت خالص؛ شبکه، ساعت و state از بیرون تزریق می‌شوند ───
 // این بخش در تست بدون مرورگر و بدون Capacitor اجرا می‌شود.
 
-import { AuthError, ConflictError, MigrationError, NotFoundError, RateLimitError, SchemaVersionError, UnprocessableError } from '../../core/errors'
+import {
+  AuthError,
+  ConflictError,
+  MigrationError,
+  NotFoundError,
+  RateLimitError,
+  SchemaVersionError,
+  ServerError,
+  TimeoutError,
+  UnprocessableError,
+} from '../../core/errors'
 import type { MigrationResult } from '../storage/migrations'
 
 export interface SyncCodec<TState> {
@@ -25,15 +35,23 @@ export interface SyncPorts<TState> {
   read: () => Promise<{ content: string; sha: string }>
   /** فایل دور را می‌نویسد؛ ConflictError اگر عوض شده */
   write: (json: string, sha: string | undefined) => Promise<{ sha: string }>
+  /** بررسی اختیاری انقضای نسل تنظیمات ( وقتی کاربر وسط sync توکن/ریپو را عوض کرده است ) */
+  isStale?: () => boolean
 }
 
 export type SyncOutcome =
   | { kind: 'noop' } // دور همان داده را دارد
   | { kind: 'pulled' } // فقط محلی به‌روز شد؛ نیازی به نوشتن روی دور نبود
   | { kind: 'pushed' } // داده‌ی محلی ( ادغام‌شده یا مایگریت‌شده ) بالا رفت
+  | { kind: 'stale' } // تنظیمات حین sync عوض شد؛ نتیجه دور ریختنی است
   | { kind: 'failed'; message: string; error?: unknown }
 
 export const MAX_ATTEMPTS = 3
+
+/** خطاهایی که پس از push نمی‌توان مطمئن بود تغییر روی GitHub ثبت شده یا نه */
+function isAmbiguousPushError(e: unknown): boolean {
+  return e instanceof TimeoutError || e instanceof ServerError || e instanceof TypeError
+}
 
 /** متن خطا برای نمایش */
 export function describeError(e: unknown): string {
@@ -44,6 +62,8 @@ export function describeError(e: unknown): string {
   if (e instanceof UnprocessableError) return e.message || 'درخواست روی گیت‌هاب قابل پردازش نیست'
   if (e instanceof RateLimitError) return e.message
   if (e instanceof AuthError) return e.message || 'توکن یا دسترسی به ریپو درست نیست'
+  if (e instanceof TimeoutError) return e.message
+  if (e instanceof ServerError) return e.message
   if (e instanceof TypeError) return 'اینترنت در دسترس نیست'
   if (e instanceof SyntaxError) return 'فایل داده روی گیت‌هاب معتبر نیست'
   return e instanceof Error ? e.message : 'خطای ناشناخته'
@@ -51,11 +71,16 @@ export function describeError(e: unknown): string {
 
 /**
  * یک دور کامل: pull → migrate (با محافظت نسخه) → merge → push.
- * در تعارض 409 تا MAX_ATTEMPTS بار دوباره می‌شود.
+ * در تعارض 409 یا خطای مبهم شبکه/timeout/5xx پس از push، تا MAX_ATTEMPTS بار
+ * ابتدا وضعیت دور را دوباره می‌خواند تا مطمئن شود push قبلی ثبت شده یا نه.
  */
 export async function runSync<TState>(ports: SyncPorts<TState>): Promise<SyncOutcome> {
   let sha: string | undefined
+  let lastAttempted: TState | null = null
+
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    if (ports.isStale?.()) return { kind: 'stale' }
+
     let remote: TState | null = null
     let remoteMigrated = false
 
@@ -71,6 +96,18 @@ export async function runSync<TState>(ports: SyncPorts<TState>): Promise<SyncOut
       sha = undefined // فایل نیست؛ ساخته می‌شود
     }
 
+    if (ports.isStale?.()) return { kind: 'stale' }
+
+    // اگر تلاش قبلی با پاسخ مبهم روبه‌رو شد ولی محتوای دور دقیقاً همان نسخه‌ی ارسالی است، push موفق بوده است
+    if (lastAttempted !== null && remote !== null && ports.codec.sameData(remote, lastAttempted)) {
+      const localNow = ports.getLocal()
+      const localUnchangedSinceAttempt = ports.codec.sameData(localNow, lastAttempted)
+      if (!ports.codec.sameData(localNow, remote)) ports.apply(remote)
+      if (localUnchangedSinceAttempt) return { kind: 'pushed' }
+      // اگر کاربر حین انتظار تغییر تازه‌ای ایجاد کرده، به مسیر عادی ادامه می‌دهیم تا آن هم push شود
+      lastAttempted = null
+    }
+
     const local = ports.getLocal()
     const merged = remote ? ports.codec.merge(local, remote) : local
 
@@ -82,11 +119,13 @@ export async function runSync<TState>(ports: SyncPorts<TState>): Promise<SyncOut
       return localChanged ? { kind: 'pulled' } : { kind: 'noop' }
     }
 
+    lastAttempted = merged
     try {
       sha = (await ports.write(JSON.stringify(merged), sha)).sha
+      if (ports.isStale?.()) return { kind: 'stale' }
       return { kind: 'pushed' }
     } catch (e) {
-      if (e instanceof ConflictError && attempt < MAX_ATTEMPTS) continue
+      if ((e instanceof ConflictError || isAmbiguousPushError(e)) && attempt < MAX_ATTEMPTS) continue
       return { kind: 'failed', message: describeError(e), error: e }
     }
   }
