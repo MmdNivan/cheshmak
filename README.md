@@ -1,6 +1,25 @@
 # چشمک
 
-تقویم شمسی، تسک و عادت‌های شخصی — به‌صورت وب‌اپ نصب‌شدنی (PWA)، فارسی و راست‌به‌چپ، بدون سرور و بدون هزینه‌ی ماهانه.
+<div align="center">
+
+<p dir="rtl">تقویم شمسی، تسک و عادت‌های شخصی — به‌صورت وب‌اپ نصب‌شدنی (PWA)، فارسی و راست‌به‌چپ، بدون سرور و بدون هزینه‌ی ماهانه.</p>
+
+<p dir="rtl">
+<img src="docs/screenshots/today.png" alt="نمای امروز" width="200" />
+&nbsp;
+<img src="docs/screenshots/calendar.png" alt="تقویم شمسی" width="200" />
+&nbsp;
+<img src="docs/screenshots/habits.png" alt="عادت‌ها" width="200" />
+</p>
+<p dir="rtl">
+<img src="docs/screenshots/occasions.png" alt="مناسبت‌ها" width="200" />
+&nbsp;
+<img src="docs/screenshots/lists.png" alt="لیست‌ها" width="200" />
+&nbsp;
+<img src="docs/screenshots/settings.png" alt="تنظیمات" width="200" />
+</p>
+
+</div>
 
 ## امکانات
 

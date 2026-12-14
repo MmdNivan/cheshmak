@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "screenshots": "node scripts/screenshots.mjs",
     "typecheck": "tsc -b"
   },
   "dependencies": {
@@ -23,6 +24,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "puppeteer-core": "^26.1.0",
     "typescript": "7.0.2",
     "vite": "8.4.0",
     "vite-plugin-pwa": "2.0.0",
