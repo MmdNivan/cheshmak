@@ -90,7 +90,7 @@ describe('appStore + statePersistence', () => {
     expect(latestSaved).toEqual({ count: 2 })
   })
 
-  it('keeps dirty flag and does not block subsequent queued writes when a save fails', async () => {
+  it('keeps dirty flag, rejects flushSave, and does not block subsequent queued writes when a save fails', async () => {
     let failNext = true
     const saved: number[] = []
     const repo: StateRepository<{ count: number }> = {
@@ -109,7 +109,7 @@ describe('appStore + statePersistence', () => {
 
     store.setState({ count: 2 })
     persistence.scheduleSave()
-    await persistence.flushSave()
+    await expect(persistence.flushSave()).rejects.toThrow('disk full')
     expect(persistence.hasPendingSave()).toBe(true)
     expect(saved).toEqual([])
 
@@ -120,6 +120,21 @@ describe('appStore + statePersistence', () => {
     await persistence.flushSave()
     expect(persistence.hasPendingSave()).toBe(false)
     expect(saved).toEqual([3])
+  })
+
+  it('does not produce an unhandled rejection when a debounced background save fails', async () => {
+    const repo: StateRepository<{ count: number }> = {
+      load: async () => ({ count: 1 }),
+      save: async () => { throw new Error('disk full') },
+    }
+    const store = createStore({ count: 0 })
+    const persistence = createStatePersistence(store, repo, undefined, 10)
+    await persistence.init()
+
+    store.setState({ count: 2 })
+    persistence.scheduleSave()
+    await new Promise((r) => setTimeout(r, 40))
+    expect(persistence.hasPendingSave()).toBe(true)
   })
 
   it('records loadError on the store when repository reports SchemaVersionError', async () => {

@@ -24,7 +24,7 @@ function stripComments(code: string): string {
 function importsOf(file: string): string[] {
   const text = stripComments(readFileSync(file, 'utf8'))
   const specs: string[] = []
-  const re = /(?:from|import)\s+['"]([^'"]+)['"]/g
+  const re = /(?:from\s+|import\s*\(\s*|import\s+)['"]([^'"]+)['"]/g
   let m: RegExpExecArray | null
   while ((m = re.exec(text))) specs.push(m[1])
   return specs
@@ -47,6 +47,8 @@ describe('architecture boundaries', () => {
       expect(code, `${relative(SRC, file)} must not import react`).not.toMatch(/from\s+['"]react['"]/)
       expect(code, `${relative(SRC, file)} must not touch localStorage`).not.toMatch(/\blocalStorage\b/)
       expect(code, `${relative(SRC, file)} must not touch indexedDB`).not.toMatch(/\bindexedDB\b/)
+      expect(code, `${relative(SRC, file)} must not touch window`).not.toMatch(/\bwindow\b/)
+      expect(code, `${relative(SRC, file)} must not touch document`).not.toMatch(/\bdocument\b/)
     }
   })
 
@@ -96,6 +98,16 @@ describe('architecture boundaries', () => {
         for (const imp of resolvedImports(file)) {
           expect(imp, `${relative(SRC, file)} must use public API of other features`).not.toMatch(/^features\/(tasks|habits|events)\/domain\//)
         }
+      }
+    }
+  })
+
+  it('@capacitor/* packages may only be imported inside platform/', () => {
+    for (const file of walkTs(SRC)) {
+      const rel = relative(SRC, file).replace(/\\/g, '/')
+      if (rel.startsWith('platform/')) continue
+      for (const spec of importsOf(file)) {
+        expect(spec, `${rel} must not import ${spec} outside platform/`).not.toMatch(/^@capacitor\//)
       }
     }
   })

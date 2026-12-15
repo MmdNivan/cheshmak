@@ -48,15 +48,21 @@ export function createBackupService<TState>(deps: BackupServiceDeps<TState>): Ba
         if (text === null) return { ok: false, message: '' }
         const raw: unknown = JSON.parse(text)
         const state = deps.parseBackup(raw)
-        if (deps.storage && deps.getCurrentState) {
+        const prevState = deps.getCurrentState?.()
+        if (deps.storage && prevState !== undefined) {
           try {
-            await deps.storage.set(preRestoreKey, JSON.stringify(deps.getCurrentState()))
+            await deps.storage.set(preRestoreKey, JSON.stringify(prevState))
           } catch (e) {
             deps.logger?.warn('ذخیره‌ی کپی پیش از بازیابی شکست خورد', e)
           }
         }
         deps.applyState(state)
-        await deps.flushSave()
+        try {
+          await deps.flushSave()
+        } catch {
+          if (prevState !== undefined) deps.applyState(prevState)
+          return { ok: false, message: 'ذخیره‌ی داده‌ی بازیابی‌شده روی دستگاه ناموفق بود' }
+        }
         return { ok: true }
       } catch (e) {
         deps.logger?.warn('بازیابی پشتیبان شکست خورد', e)

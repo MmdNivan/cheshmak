@@ -106,4 +106,19 @@ describe('mergeTasksSlice', () => {
     expect(merged.state.lists.map((l) => l.id)).toEqual(['inbox'])
     expect(merged.state.tasks.map((t) => t.id)).toEqual(['new'])
   })
+
+  it('reassigns tasks whose list was deleted on another device back to inbox', () => {
+    const local: TasksState = {
+      lists: initialTasksState().lists,
+      tasks: [],
+    }
+    const remote: TasksState = {
+      lists: [...initialTasksState().lists, mkList({ id: 'l-deleted', name: 'قدیمی', updatedAt: 100 })],
+      tasks: [mkTask({ id: 't-new', listId: 'l-deleted', updatedAt: 300 })],
+    }
+    const merged = mergeTasksSlice(local, remote, { tombstones: { 'list:l-deleted': 200 } })
+    expect(merged.state.lists.map((l) => l.id)).toEqual(['inbox'])
+    expect(merged.state.tasks).toHaveLength(1)
+    expect(merged.state.tasks[0].listId).toBe('inbox')
+  })
 })

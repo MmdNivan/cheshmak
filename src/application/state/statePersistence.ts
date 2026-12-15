@@ -47,6 +47,7 @@ export function createStatePersistence<TState>(
       } catch (e) {
         dirty = true
         logger?.error('ذخیره‌ی state شکست خورد', e)
+        throw e
       }
     })
   }
@@ -73,7 +74,7 @@ export function createStatePersistence<TState>(
       dirty = true
       clearTimeout(saveTimer)
       saveTimer = setTimeout(() => {
-        void persistNow()
+        void persistNow().catch(() => {})
       }, debounceMs)
     },
 

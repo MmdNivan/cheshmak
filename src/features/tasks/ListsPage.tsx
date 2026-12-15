@@ -16,12 +16,13 @@ export function ListsPage() {
   const [newName, setNewName] = useState('')
   const [newColor, setNewColor] = useState<string>(PALETTE[0])
   const today = useToday()
-  const list = lists.find((l) => l.id === selected)
+  const list = lists.find((l) => l.id === selected) ?? lists[0]
+  const activeListId = list?.id ?? 'inbox'
   const items = useMemo(
     () => tasks
-      .filter((t) => !t.deleted && t.listId === selected)
+      .filter((t) => !t.deleted && t.listId === activeListId)
       .sort((a, b) => Number(a.done) - Number(b.done) || (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999')),
-    [tasks, selected],
+    [tasks, activeListId],
   )
   const open = tasks.find((t) => t.id === openId)
 

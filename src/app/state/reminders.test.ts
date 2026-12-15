@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Habit } from '../../features/habits/domain'
 import type { Task } from '../../features/tasks/domain'
-import { dueNow, upcoming } from './reminders'
+import { dueNow, MAX_UPCOMING_REMINDERS, upcoming } from './reminders'
 import type { AppState } from './types'
 
 // یکشنبه ۲۲ آذر ۱۴۰۵ = ۱۳ دسامبر ۲۰۲۶
@@ -77,5 +77,18 @@ describe('upcoming', () => {
     })
     const list = upcoming(s, at(13, 9, 0), 2)
     expect(list.map((x) => x.key)).toEqual([`habit:h1:1405-09-23`])
+  })
+
+  it('caps upcoming reminders to the nearest maxCount items to stay well below Android alarm limits', () => {
+    const manyHabits = Array.from({ length: 20 }, (_, i) =>
+      habit({ id: `h${i}`, name: `عادت ${i}`, reminderTime: `${String(8 + (i % 10)).padStart(2, '0')}:00` }),
+    )
+    const s = state({ habits: manyHabits })
+    const list = upcoming(s, at(13, 7, 0), 7)
+    expect(list).toHaveLength(MAX_UPCOMING_REMINDERS)
+    // نزدیک‌ترین زمان‌ها حفظ شده‌اند
+    for (let i = 1; i < list.length; i++) {
+      expect(list[i].at).toBeGreaterThanOrEqual(list[i - 1].at)
+    }
   })
 })

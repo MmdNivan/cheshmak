@@ -12,6 +12,9 @@ export const MAX_LATE_MS = 12 * 60 * 60_000
 /** بازه‌ی پیش‌فرض زمان‌بندی یادآورهای پیش‌رو در سیستم‌عامل ( ۷ روز آینده ) */
 export const UPCOMING_WINDOW_DAYS = 7
 
+/** سقف تعداد یادآورهای هم‌زمان در سیستم‌عامل برای حفظ حاشیه‌ی امن زیر محدودیت ۵۰۰ آلارم اندروید */
+export const MAX_UPCOMING_REMINDERS = 64
+
 /** یادآورهایی که اکنون باید نشان داده شوند، از قدیم به جدید */
 export function dueNow(state: AppState, now: Date = new Date()): ReminderItem[] {
   const nowMs = now.getTime()
@@ -33,8 +36,9 @@ export function upcoming(
   state: AppState,
   now: Date = new Date(),
   windowDays = UPCOMING_WINDOW_DAYS,
+  maxCount = MAX_UPCOMING_REMINDERS,
 ): ReminderItem[] {
-  if (windowDays <= 0) return []
+  if (windowDays <= 0 || maxCount <= 0) return []
   const startMs = now.getTime()
   const endMs = startMs + windowDays * 24 * 60 * 60_000
   const startIso = isoFromDate(now)
@@ -76,5 +80,7 @@ export function upcoming(
     }
   }
 
-  return out.sort((a, b) => a.at - b.at || a.key.localeCompare(b.key))
+  return out
+    .sort((a, b) => a.at - b.at || a.key.localeCompare(b.key))
+    .slice(0, maxCount)
 }

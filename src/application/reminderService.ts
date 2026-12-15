@@ -29,11 +29,14 @@ export function hashReminderKey(key: string): number {
  * تخصیص شناسه‌ی عددی ۳۱ بیتی پایدار به کلیدهای منطقی با مدیریت قطعی برخوردها ( linear probing ).
  * ورودی به ترتیب کلید مرتب می‌شود تا نتیجه مستقل از ترتیب آرایه باشد.
  */
-export function assignStableIds(items: readonly ReminderItem[]): ScheduledReminder[] {
+export function assignStableIds(
+  items: readonly ReminderItem[],
+  hashFn: (key: string) => number = hashReminderKey,
+): ScheduledReminder[] {
   const sorted = [...items].sort((a, b) => a.key.localeCompare(b.key))
   const used = new Set<number>()
   return sorted.map((item) => {
-    let id = hashReminderKey(item.key)
+    let id = hashFn(item.key)
     while (used.has(id)) {
       id = id >= MAX_NATIVE_ID ? MIN_NATIVE_ID : id + 1
     }
@@ -87,6 +90,8 @@ export interface ReminderServiceDeps<TState> {
   notifications: NotificationPort
   config: ConfigStore
   lifecycle: LifecyclePort
+  /** اشتراک تغییر ساعت/روز/timezone ( مثل todayStore ) برای همگام‌سازی فوری یادآورها */
+  subscribeClock?: (listener: () => void) => () => void
   logger?: LoggerPort
   intervalMs?: number
 }
@@ -223,10 +228,12 @@ export function createReminderService<TState>(deps: ReminderServiceDeps<TState>)
       const timer: ReturnType<typeof setInterval> | undefined = setInterval(runCycle, intervalMs)
       const unsubState = deps.subscribeState(runCycle)
       const unsubFg = deps.lifecycle.onForeground(runCycle)
+      const unsubClock = deps.subscribeClock ? deps.subscribeClock(runCycle) : () => {}
       return () => {
         clearInterval(timer)
         unsubState()
         unsubFg()
+        unsubClock()
       }
     },
   }

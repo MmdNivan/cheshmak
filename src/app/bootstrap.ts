@@ -13,16 +13,14 @@ import { describeError, runSync } from '../infrastructure/sync/syncRunner'
 import { migrateAppState } from '../infrastructure/storage/migrations'
 import { createStateRepository } from '../infrastructure/storage/stateRepository'
 import { createPlatform } from '../platform'
+import { createGithubConfigStore } from './githubConfig'
 import { mergeStates, normalizeAppState, sameData } from './state/mergeStates'
 import { dueNow, upcoming } from './state/reminders'
 import { emptyState, rootReducer } from './state/rootReducer'
 import type { AppAction, AppState } from './state/types'
 
-const GITHUB_META_KEY = 'cheshmak:github:meta'
-const GITHUB_TOKEN_KEY = 'cheshmak:github:token'
-const LEGACY_GITHUB_CONFIG_KEY = 'cheshmak:github'
-
 const platform = createPlatform()
+const githubConfigStore = createGithubConfigStore(platform.config, platform.secrets)
 const initial = emptyState()
 const store = createStore<AppState>(initial)
 
@@ -46,65 +44,9 @@ function dispatch(action: AppAction): void {
   if (!applyingSync) persistence.scheduleSave()
 }
 
-/** خواندن تنظیمات GitHub با جداسازی متادیتا ( ConfigStore ) و توکن ( SecretStore ) + مهاجرت یک‌باره‌ی کلید قدیمی */
-export async function getGithubConfig(): Promise<GithubConfig | null> {
-  try {
-    const [metaRaw, secretToken] = await Promise.all([
-      platform.config.get(GITHUB_META_KEY),
-      platform.secrets.get(GITHUB_TOKEN_KEY),
-    ])
-    if (metaRaw && secretToken) {
-      const m = JSON.parse(metaRaw) as Partial<GithubConfig>
-      if (!m.owner || !m.repo) return null
-      return {
-        owner: m.owner,
-        repo: m.repo,
-        token: secretToken,
-        path: m.path || 'state.json',
-        branch: m.branch || 'main',
-      }
-    }
-
-    // مهاجرت یک‌باره از کلید قدیمی cheshmak:github بدون از دست دادن تنظیمات کاربر فعلی
-    const legacyRaw = await platform.config.get(LEGACY_GITHUB_CONFIG_KEY)
-    if (!legacyRaw) return null
-    const legacy = JSON.parse(legacyRaw) as Partial<GithubConfig>
-    if (!legacy.owner || !legacy.repo || !legacy.token) {
-      await platform.config.remove(LEGACY_GITHUB_CONFIG_KEY)
-      return null
-    }
-    const migrated: GithubConfig = {
-      owner: legacy.owner,
-      repo: legacy.repo,
-      token: legacy.token,
-      path: legacy.path || 'state.json',
-      branch: legacy.branch || 'main',
-    }
-    await saveGithubConfig(migrated)
-    await platform.config.remove(LEGACY_GITHUB_CONFIG_KEY)
-    return migrated
-  } catch {
-    return null
-  }
-}
-
-export async function saveGithubConfig(c: GithubConfig | null): Promise<void> {
-  if (c) {
-    await Promise.all([
-      platform.config.set(
-        GITHUB_META_KEY,
-        JSON.stringify({ owner: c.owner, repo: c.repo, path: c.path, branch: c.branch }),
-      ),
-      platform.secrets.set(GITHUB_TOKEN_KEY, c.token),
-    ])
-  } else {
-    await Promise.all([
-      platform.config.remove(GITHUB_META_KEY),
-      platform.secrets.remove(GITHUB_TOKEN_KEY),
-    ])
-  }
-  await platform.config.remove(LEGACY_GITHUB_CONFIG_KEY)
-}
+/** خواندن تنظیمات GitHub با جداسازی متادیتا ( ConfigStore ) و توکن ( SecretStore ) + مهاجرت ایمن کلید قدیمی */
+export const getGithubConfig = githubConfigStore.get
+export const saveGithubConfig = githubConfigStore.save
 
 /** برای سازگاری syncService: فقط وجود تنظیمات معتبر را بررسی می‌کند ( بدون افشای توکن ) */
 async function hasGithubConfig(): Promise<boolean> {
@@ -174,6 +116,7 @@ const todayStore = createTodayStore({ lifecycle: platform.lifecycle })
 const reminderService = createReminderService<AppState>({
   getState: store.getState,
   subscribeState: store.subscribe,
+  subscribeClock: todayStore.subscribe,
   collectDue: dueNow,
   collectUpcoming: (state, now) => upcoming(state, now),
   notifications: platform.notifications,

@@ -119,4 +119,33 @@ describe('createBackupService', () => {
     expect(exported[0].filename).toMatch(/^cheshmak-backup-v9-.*\.json$/)
     expect(exported[0].content).toBe(raw)
   })
+
+  it('returns failure and rolls back in-memory state when flushSave fails during restore', async () => {
+    let state: TestState = {
+      schemaVersion: 2,
+      tasks: [{ id: 'cur', title: 'فعلی', updatedAt: 1 }],
+      events: [],
+      tombstones: {},
+      resetAt: 0,
+    }
+    const svc = createBackupService<TestState>({
+      backup: fakeBackup(JSON.stringify({
+        schemaVersion: 2,
+        tasks: [{ id: 'restored', title: 'جدید', updatedAt: 2 }],
+        events: [],
+        tombstones: {},
+        resetAt: 0,
+      })),
+      storage: memoryStorage(),
+      getCurrentState: () => state,
+      parseBackup,
+      applyState: (next) => { state = next },
+      flushSave: async () => { throw new Error('disk full') },
+    })
+
+    const res = await svc.restoreBackup()
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.message).toMatch(/ناموفق/)
+    expect(state.tasks.map((t) => t.id)).toEqual(['cur'])
+  })
 })

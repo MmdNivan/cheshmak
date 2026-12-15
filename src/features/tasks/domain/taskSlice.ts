@@ -101,15 +101,20 @@ export function mergeTasksSlice(
     resetAt,
     keep: (l) => l.id === 'inbox',
   })
+  const aliveListIds = new Set(lists.records.map((l) => l.id))
   const tasks = mergeLiveRecords<Task>(local.tasks, remote.tasks, {
     type: 'task',
     tombstones: options.tombstones,
     resetAt,
   })
+  // اگر لیستی در دستگاه دیگری حذف شده ولی تسک جدیدتر در آن مانده، تسک بدون دست‌کاری updatedAt به inbox برمی‌گردد
+  const safeTasks = tasks.records.map((t) =>
+    aliveListIds.has(t.listId) ? t : { ...t, listId: 'inbox' },
+  )
   return {
     state: {
       lists: lists.records,
-      tasks: tasks.records,
+      tasks: safeTasks,
     },
     revivedKeys: [...lists.revivedKeys, ...tasks.revivedKeys],
   }

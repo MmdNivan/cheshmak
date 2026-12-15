@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { LifecyclePort } from '../core/ports/lifecycle'
 import type {
   NotificationPermission,
@@ -174,5 +174,132 @@ describe('createReminderService', () => {
     items = [{ key: 'task:2:1405-09-23', title: 'جدید', body: 'تست', at: 20_000 }]
     expect(await svc.reconcile()).toEqual([])
     expect(scheduleLog).toHaveLength(3)
+  })
+
+  it('handles forced hash collisions deterministically with wrap-around at MAX_NATIVE_ID', () => {
+    const items: ReminderItem[] = [
+      { key: 'task:c:1405-09-22', title: 'C', body: 'B', at: 3000 },
+      { key: 'task:a:1405-09-22', title: 'A', body: 'B', at: 1000 },
+      { key: 'task:b:1405-09-22', title: 'B', body: 'B', at: 2000 },
+    ]
+    const collideAtMax = () => 0x7fffffff
+    const assigned = assignStableIds(items, collideAtMax)
+    expect(assigned.map((x) => ({ key: x.key, id: x.id }))).toEqual([
+      { key: 'task:a:1405-09-22', id: 0x7fffffff },
+      { key: 'task:b:1405-09-22', id: 1 },
+      { key: 'task:c:1405-09-22', id: 2 },
+    ])
+  })
+
+  it('reconciles immediately when subscribed clock emits (midnight / timezone / manual clock jump)', async () => {
+    const { notifications, scheduleLog } = fakeNativeNotifications('granted')
+    const clockListeners = new Set<() => void>()
+    let runs = 0
+    const svc = createReminderService({
+      getState: () => ({}),
+      subscribeState: () => () => {},
+      subscribeClock: (fn) => {
+        clockListeners.add(fn)
+        return () => { clockListeners.delete(fn) }
+      },
+      collectDue: () => [],
+      collectUpcoming: () => {
+        runs++
+        return [{ key: `task:t:1405-09-22`, title: 'تست', body: 'متن', at: 50_000 }]
+      },
+      notifications,
+      config: memoryConfig(),
+      lifecycle: noopLifecycle,
+    })
+
+    const stop = svc.start()
+    // صبر کنیم دور اولیه‌ی start تمام شود
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    const before = runs
+
+    clockListeners.forEach((fn) => fn())
+    await vi.waitFor(() => expect(runs).toBeGreaterThan(before))
+    expect(scheduleLog.length).toBeGreaterThanOrEqual(1)
+    stop()
+    expect(clockListeners.size).toBe(0)
+  })
+
+  it('recovers cleanly from schedule failure, cancel failure, getPendingIds failure, and config.set failure', async () => {
+    const warn = vi.fn()
+    const logger = { debug: vi.fn(), warn, error: vi.fn() }
+    const config = memoryConfig()
+    const active = new Map<number, ScheduledReminder>()
+    let failScheduleFor = new Set<string>(['task:bad:1405-09-22'])
+    let failCancel = true
+    let failPending = true
+    let failConfigSet = true
+    const failingConfig: ConfigStore = {
+      get: config.get,
+      set: async (k, v) => {
+        if (failConfigSet) throw new Error('config write failed')
+        await config.set(k, v)
+      },
+      remove: config.remove,
+    }
+
+    const notifications: NotificationPort = {
+      canNotify: () => true,
+      supportsScheduling: () => true,
+      permission: async () => 'granted',
+      requestPermission: async () => 'granted',
+      show: () => {},
+      schedule: async (item) => {
+        if (failScheduleFor.has(item.key)) throw new Error('schedule failed')
+        active.set(item.id, item)
+      },
+      cancel: async (id) => {
+        if (failCancel) throw new Error('cancel failed')
+        active.delete(id)
+      },
+      getPendingIds: async () => {
+        if (failPending) throw new Error('os pending failed')
+        return [...active.keys()]
+      },
+    }
+
+    let items: ReminderItem[] = [
+      { key: 'task:ok:1405-09-22', title: 'موفق', body: 'B', at: 10_000 },
+      { key: 'task:bad:1405-09-22', title: 'ناموفق', body: 'B', at: 20_000 },
+    ]
+
+    const svc = createReminderService({
+      getState: () => ({}),
+      subscribeState: () => () => {},
+      collectDue: () => [],
+      collectUpcoming: () => items,
+      notifications,
+      config: failingConfig,
+      lifecycle: noopLifecycle,
+      logger,
+    })
+
+    // دور ۱: schedule یکی شکست می‌خورد، getPendingIds و config.set شکست می‌خورند ولی آن یکی موفق ثبت می‌شود
+    await svc.reconcile()
+    expect(active.size).toBe(1)
+
+    // دور ۲: خطاها رفع شده؛ آیتم قبلاً ناموفق زمان‌بندی می‌شود و قبلی بدون schedule مجدد حفظ می‌شود
+    failScheduleFor.clear()
+    failPending = false
+    failConfigSet = false
+    await svc.reconcile()
+    expect(active.size).toBe(2)
+
+    // دور ۳: حذف یک آیتم در حالی که cancel و config.set شکست می‌خورند؛ دور ۴ با getPendingIds ایتام را پاک می‌کند
+    items = [items[0]]
+    await svc.reconcile()
+    expect(active.size).toBe(2) // cancel شکست خورد
+
+    failCancel = false
+    failConfigSet = false
+    await svc.reconcile()
+    expect(active.size).toBe(1) // getPendingIds شناسه‌ی یتیم مانده از دور ۳ را پاک کرد
+    expect(warn).toHaveBeenCalled()
   })
 })

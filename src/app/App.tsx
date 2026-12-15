@@ -137,7 +137,7 @@ export function App() {
   useEffect(() => {
     if (isSchemaBlocked) return
     return appRuntime.platform.lifecycle.onBackground(() => {
-      void appRuntime.persistence.flushSave()
+      void appRuntime.persistence.flushSave().catch(() => {})
     })
   }, [isSchemaBlocked])
 

@@ -62,7 +62,13 @@ export function GithubSection() {
 
   const save = async () => {
     const cfg = current()
-    await saveGithubConfig(cfg)
+    setNotice(null)
+    try {
+      await saveGithubConfig(cfg)
+    } catch {
+      setNotice('ذخیره‌ی تنظیمات گیت‌هاب روی دستگاه ناموفق بود؛ دوباره تلاش کن')
+      return
+    }
     setSaved(cfg)
     setTest(null)
     const res = await appRuntime.syncService.notifyConfigChanged()
@@ -70,7 +76,13 @@ export function GithubSection() {
   }
 
   const disconnect = async () => {
-    await saveGithubConfig(null)
+    setNotice(null)
+    try {
+      await saveGithubConfig(null)
+    } catch {
+      setNotice('قطع اتصال روی دستگاه ناموفق بود؛ دوباره تلاش کن')
+      return
+    }
     await appRuntime.syncService.notifyConfigChanged()
     setSaved(null)
     setOwner('')

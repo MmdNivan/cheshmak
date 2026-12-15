@@ -284,6 +284,25 @@ describe('createSyncService', () => {
     await vi.waitFor(() => expect(flushes).toBe(1))
     await vi.waitFor(() => expect(syncCalls).toBe(1))
 
+    // شکست flushSave هنگام بازگشت به پیش‌زمینه نباید Unhandled Rejection بسازد
+    const failingSvc = createSyncService({
+      config,
+      lifecycle: lc.lifecycle,
+      logger: { debug() {}, warn() {}, error() {} },
+      minIntervalMs: 60_000,
+      retryDelayMs: 10,
+      getState: () => ({}),
+      subscribeState: () => () => {},
+      hasPendingSave: () => true,
+      flushSave: async () => { throw new Error('disk full') },
+      runSync: async () => ({ kind: 'noop' }),
+    })
+    const stopFailing = failingSvc.startAutoSync()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(() => lc.triggerForeground()).not.toThrow()
+    await new Promise((r) => setTimeout(r, 20))
+
     stop()
+    stopFailing()
   })
 })

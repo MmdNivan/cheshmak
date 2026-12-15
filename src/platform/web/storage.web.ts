@@ -1,5 +1,6 @@
 // ─── ذخیره‌سازی وب: IndexedDB برای state/بکاپ، localStorage برای تنظیمات و اسرار ─
 
+import { StorageError } from '../../core/errors'
 import type { LoggerPort } from '../../core/ports/logger'
 import type { ConfigStore, KeyValueStore, SecretStore } from '../../core/ports/storage'
 
@@ -10,19 +11,59 @@ export function createWebKeyValueStore(
   const openDb = (): Promise<IDBDatabase> =>
     new Promise((resolve, reject) => {
       const req = indexedDB.open(dbName, 1)
-      req.onupgradeneeded = () => req.result.createObjectStore(storeName)
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(storeName)) {
+          req.result.createObjectStore(storeName)
+        }
+      }
       req.onsuccess = () => resolve(req.result)
-      req.onerror = () => reject(req.error)
+      req.onerror = () => reject(req.error ?? new Error('خطا در باز کردن IndexedDB'))
     })
 
   async function withStore<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     const db = await openDb()
     return new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(storeName, mode)
-      const req = fn(tx.objectStore(storeName))
-      req.onsuccess = () => resolve(req.result)
-      req.onerror = () => reject(req.error)
-      tx.oncomplete = () => db.close()
+      let tx: IDBTransaction
+      try {
+        tx = db.transaction(storeName, mode)
+      } catch (e) {
+        db.close()
+        reject(e)
+        return
+      }
+
+      let settled = false
+      let value: T
+      let reqError: Error | null = null
+
+      const fail = (err: unknown) => {
+        if (settled) return
+        settled = true
+        try { db.close() } catch { /* اتصال قبلاً بسته شده */ }
+        reject(err instanceof Error ? err : new Error('تراکنش IndexedDB شکست خورد'))
+      }
+
+      tx.oncomplete = () => {
+        if (settled) return
+        settled = true
+        try { db.close() } catch { /* اتصال قبلاً بسته شده */ }
+        resolve(value)
+      }
+      tx.onerror = () => fail(tx.error ?? reqError ?? new Error('خطا در تراکنش IndexedDB'))
+      tx.onabort = () => fail(tx.error ?? reqError ?? new Error('تراکنش IndexedDB لغو شد'))
+
+      try {
+        const req = fn(tx.objectStore(storeName))
+        req.onsuccess = () => {
+          value = req.result
+        }
+        req.onerror = () => {
+          reqError = req.error ?? new Error('خطا در درخواست IndexedDB')
+          fail(reqError)
+        }
+      } catch (e) {
+        fail(e)
+      }
     })
   }
 
@@ -44,7 +85,7 @@ export function createWebConfigStore(logger?: LoggerPort): ConfigStore {
         return localStorage.getItem(key)
       } catch (e) {
         logger?.warn('خواندن از localStorage شکست خورد', e)
-        return null
+        throw new StorageError('خواندن از localStorage شکست خورد', { cause: e })
       }
     },
     async set(key, value) {
@@ -52,6 +93,7 @@ export function createWebConfigStore(logger?: LoggerPort): ConfigStore {
         localStorage.setItem(key, value)
       } catch (e) {
         logger?.warn('نوشتن در localStorage شکست خورد', e)
+        throw new StorageError('نوشتن در localStorage شکست خورد', { cause: e })
       }
     },
     async remove(key) {
@@ -59,6 +101,7 @@ export function createWebConfigStore(logger?: LoggerPort): ConfigStore {
         localStorage.removeItem(key)
       } catch (e) {
         logger?.warn('حذف از localStorage شکست خورد', e)
+        throw new StorageError('حذف از localStorage شکست خورد', { cause: e })
       }
     },
   }
@@ -75,7 +118,7 @@ export function createWebSecretStore(logger?: LoggerPort): SecretStore {
         return localStorage.getItem(key)
       } catch (e) {
         logger?.warn('خواندن کلید محرمانه از localStorage شکست خورد', e)
-        return null
+        throw new StorageError('خواندن کلید محرمانه از localStorage شکست خورد', { cause: e })
       }
     },
     async set(key, value) {
@@ -83,6 +126,7 @@ export function createWebSecretStore(logger?: LoggerPort): SecretStore {
         localStorage.setItem(key, value)
       } catch (e) {
         logger?.warn('نوشتن کلید محرمانه در localStorage شکست خورد', e)
+        throw new StorageError('نوشتن کلید محرمانه در localStorage شکست خورد', { cause: e })
       }
     },
     async remove(key) {
@@ -90,6 +134,7 @@ export function createWebSecretStore(logger?: LoggerPort): SecretStore {
         localStorage.removeItem(key)
       } catch (e) {
         logger?.warn('حذف کلید محرمانه از localStorage شکست خورد', e)
+        throw new StorageError('حذف کلید محرمانه از localStorage شکست خورد', { cause: e })
       }
     },
   }

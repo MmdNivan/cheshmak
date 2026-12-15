@@ -239,7 +239,7 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
         const nowMs = Date.now()
         const awayMs = lastBackgroundAt !== null ? nowMs - lastBackgroundAt : minIntervalMs
         lastBackgroundAt = null
-        if (deps.hasPendingSave()) void deps.flushSave()
+        if (deps.hasPendingSave()) void Promise.resolve(deps.flushSave()).catch(() => {})
         if (autoDirty || awayMs >= minIntervalMs || nowMs - snap.lastSyncAt >= minIntervalMs) {
           schedule('foreground')
         }
