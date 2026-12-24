@@ -302,4 +302,129 @@ describe('createReminderService', () => {
     expect(active.size).toBe(1) // getPendingIds شناسه‌ی یتیم مانده از دور ۳ را پاک کرد
     expect(warn).toHaveBeenCalled()
   })
+  it('keeps the scheduled entry for retry when cancel fails and getPendingIds is unavailable, so the orphan is never lost', async () => {
+    const active = new Map<number, ScheduledReminder>()
+    const scheduleLog: ScheduledReminder[] = []
+    let failCancel = true
+    const notifications: NotificationPort = {
+      canNotify: () => true,
+      supportsScheduling: () => true,
+      permission: async () => 'granted',
+      requestPermission: async () => 'granted',
+      show: () => {},
+      schedule: async (item) => {
+        active.set(item.id, item)
+        scheduleLog.push(item)
+      },
+      cancel: async (id) => {
+        if (failCancel) throw new Error('cancel failed')
+        active.delete(id)
+      },
+      // عمداً getPendingIds وجود ندارد ( پلتفرمی بدون فهرست اعلان‌های در صف )
+    }
+    let items: ReminderItem[] = [{ key: 'task:1:1405-09-22', title: 'جلسه', body: 'موعد', at: 10_000 }]
+    const svc = createReminderService({
+      getState: () => ({}),
+      subscribeState: () => () => {},
+      collectDue: () => [],
+      collectUpcoming: () => items,
+      notifications,
+      config: memoryConfig(),
+      lifecycle: noopLifecycle,
+    })
+
+    await svc.reconcile()
+    expect(active.size).toBe(1)
+    const scheduledId = scheduleLog[0].id
+
+    // آیتم حذف می‌شود ولی cancel شکست می‌خورد: اعلان در سیستم‌عامل می‌ماند
+    items = []
+    await svc.reconcile()
+    expect(active.has(scheduledId)).toBe(true)
+
+    // شناسه باید در وضعیت ما بماند تا دور بعد دوباره لغو شود؛ وگرنه اعلان یتیم برای همیشه می‌ماند
+    failCancel = false
+    await svc.reconcile()
+    expect(active.has(scheduledId)).toBe(false)
+  })
+
+  it('reports only the reminders that were actually scheduled', async () => {
+    let failOne = true
+    const notifications: NotificationPort = {
+      canNotify: () => true,
+      supportsScheduling: () => true,
+      permission: async () => 'granted',
+      requestPermission: async () => 'granted',
+      show: () => {},
+      schedule: async (item) => {
+        if (item.key === 'task:bad:1405-09-22' && failOne) throw new Error('schedule failed')
+      },
+      cancel: async () => {},
+    }
+    const svc = createReminderService({
+      getState: () => ({}),
+      subscribeState: () => () => {},
+      collectDue: () => [],
+      collectUpcoming: () => [
+        { key: 'task:ok:1405-09-22', title: 'ok', body: 'b', at: 10_000 },
+        { key: 'task:bad:1405-09-22', title: 'bad', body: 'b', at: 20_000 },
+      ],
+      notifications,
+      config: memoryConfig(),
+      lifecycle: noopLifecycle,
+    })
+
+    const first = await svc.reconcile()
+    expect(first.map((x) => x.key)).toEqual(['task:ok:1405-09-22'])
+
+    failOne = false
+    const second = await svc.reconcile()
+    expect(second.map((x) => x.key).sort()).toEqual(['task:bad:1405-09-22', 'task:ok:1405-09-22'])
+  })
+
+  it('aborts the cycle without touching the OS when the scheduled map cannot be read from storage', async () => {
+    const scheduleCalls: ScheduledReminder[] = []
+    const cancelCalls: number[] = []
+    const notifications: NotificationPort = {
+      canNotify: () => true,
+      supportsScheduling: () => true,
+      permission: async () => 'granted',
+      requestPermission: async () => 'granted',
+      show: () => {},
+      schedule: async (item) => { scheduleCalls.push(item) },
+      cancel: async (id) => { cancelCalls.push(id) },
+    }
+    const backing = memoryConfig()
+    let failRead = true
+    const flakyConfig: ConfigStore = {
+      get: async (k) => {
+        if (failRead) throw new Error('storage unreadable')
+        return backing.get(k)
+      },
+      set: backing.set,
+      remove: backing.remove,
+    }
+    const warn = vi.fn()
+    const svc = createReminderService({
+      getState: () => ({}),
+      subscribeState: () => () => {},
+      collectDue: () => [],
+      collectUpcoming: () => [{ key: 'task:1:1405-09-22', title: 'جلسه', body: 'موعد', at: 10_000 }],
+      notifications,
+      config: flakyConfig,
+      lifecycle: noopLifecycle,
+      logger: { debug: vi.fn(), warn, error: vi.fn() },
+    })
+
+    // وضعیت قبلی قابل خواندن نیست: این دور هیچ schedule/cancel انجام نمی‌دهد
+    expect(await svc.reconcile()).toEqual([])
+    expect(scheduleCalls).toEqual([])
+    expect(cancelCalls).toEqual([])
+    expect(warn).toHaveBeenCalled()
+
+    // دور بعد با خواندن سالم، عادی ادامه می‌دهد
+    failRead = false
+    expect(await svc.reconcile()).toHaveLength(1)
+    expect(scheduleCalls).toHaveLength(1)
+  })
 })

@@ -54,14 +54,24 @@ function signatureOf(item: ReminderItem): string {
   return `${item.at}|${item.title}|${item.body}`
 }
 
-async function readScheduledMap(config: ConfigStore): Promise<Record<string, StoredScheduleEntry>> {
+/** نتیجه‌ی خواندن نقشه‌ی زمان‌بندی: خطای ذخیره‌سازی با «نقشه‌ی خالی» یکی گرفته نمی‌شود */
+type ScheduledMapResult = { ok: true; map: Record<string, StoredScheduleEntry> } | { ok: false }
+
+async function readScheduledMap(config: ConfigStore): Promise<ScheduledMapResult> {
+  let raw: string | null
   try {
-    const raw = await config.get(SCHEDULED_KEY)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw) as Record<string, StoredScheduleEntry>
-    return parsed && typeof parsed === 'object' ? parsed : {}
+    raw = await config.get(SCHEDULED_KEY)
   } catch {
-    return {}
+    // نمی‌دانیم چه چیزی زمان‌بندی شده؛ فراخواننده این دور را متوقف می‌کند
+    return { ok: false }
+  }
+  if (!raw) return { ok: true, map: {} }
+  try {
+    const parsed = JSON.parse(raw) as Record<string, StoredScheduleEntry>
+    return { ok: true, map: parsed && typeof parsed === 'object' ? parsed : {} }
+  } catch {
+    // JSON خراب: داده‌ی از دست رفته‌ی خودمان، مثل نقشه‌ی خالی رفتار می‌شود
+    return { ok: true, map: {} }
   }
 }
 
@@ -136,11 +146,14 @@ export function createReminderService<TState>(deps: ReminderServiceDeps<TState>)
     return delivered
   }
 
-  async function safeCancel(id: number): Promise<void> {
+  /** لغو امن؛ false یعنی لغو شکست خورد و فراخواننده باید شناسه را برای تلاش بعدی نگه دارد */
+  async function safeCancel(id: number): Promise<boolean> {
     try {
       await deps.notifications.cancel(id)
+      return true
     } catch (e) {
       deps.logger?.warn('لغو یادآور زمان‌بندی‌شده شکست خورد', e)
+      return false
     }
   }
 
@@ -150,10 +163,18 @@ export function createReminderService<TState>(deps: ReminderServiceDeps<TState>)
 
     const desiredItems = deps.collectUpcoming ? deps.collectUpcoming(deps.getState(), now) : []
     const desired = assignStableIds(desiredItems)
-    const prev = await readScheduledMap(deps.config)
+    const scheduledState = await readScheduledMap(deps.config)
+    // وضعیت قبلی قابل خواندن نیست: بدون دانستن اینکه چه چیزی در سیستم‌عامل هست، هیچ schedule/cancel
+    // انجام نمی‌دهیم تا اعلان تکراری یا نقشه‌ی غلط ساخته نشود؛ دور بعدی دوباره تلاش می‌کند
+    if (!scheduledState.ok) {
+      deps.logger?.warn('خواندن وضعیت یادآورهای زمان‌بندی‌شده شکست خورد؛ این دور نادیده گرفته شد')
+      return []
+    }
+    const prev = scheduledState.map
 
     const nextMap: Record<string, StoredScheduleEntry> = {}
     const desiredIds = new Set<number>()
+    const scheduled: ScheduledReminder[] = []
 
     for (const item of desired) {
       const sig = signatureOf(item)
@@ -162,6 +183,7 @@ export function createReminderService<TState>(deps: ReminderServiceDeps<TState>)
       if (existing && existing.id === item.id && existing.sig === sig) {
         // بدون تغییر؛ دوباره زمان‌بندی نمی‌کنیم تا کاملاً idempotent بماند
         nextMap[item.key] = existing
+        scheduled.push(item)
         continue
       }
       // اگر همان کلید قبلاً با ID یا زمان/عنوان دیگری ثبت شده، اول نسخه‌ی قبلی لغو می‌شود
@@ -171,23 +193,30 @@ export function createReminderService<TState>(deps: ReminderServiceDeps<TState>)
       try {
         await deps.notifications.schedule(item)
         nextMap[item.key] = { id: item.id, sig }
+        scheduled.push(item)
       } catch (e) {
         deps.logger?.warn('زمان‌بندی یادآور شکست خورد', e)
       }
     }
 
-    // لغو یادآورهای قدیمی یا نامعتبر دیگر در لیست مطلوب نیستند
+    // لغو یادآورهای قدیمی یا نامعتبر دیگر در لیست مطلوب نیستند.
+    // اگر لغو شکست بخورد، entry در نقشه می‌ماند تا دور بعد دوباره لغو شود؛ وگرنه اعلان یتیم می‌شد.
+    const keptForRetry = new Set<number>()
     for (const [key, entry] of Object.entries(prev)) {
-      if (!(key in nextMap) && !desiredIds.has(entry.id)) {
-        await safeCancel(entry.id)
-      }
+      if (key in nextMap || desiredIds.has(entry.id)) continue
+      if (await safeCancel(entry.id)) continue
+      nextMap[key] = entry
+      keptForRetry.add(entry.id)
     }
 
     // پاک‌سازی شناسه‌های یتیم سیستم‌عامل که در نقشه‌ی قبلی ما نبودند
+    // ( شناسه‌هایی که لغوشان شکست خورد هم یتیم‌اند و اینجا شانس دومی برای پاک شدن دارند )
     if (deps.notifications.getPendingIds) {
       try {
         const osPending = await deps.notifications.getPendingIds()
-        const activeIds = new Set(Object.values(nextMap).map((e) => e.id))
+        const activeIds = new Set(
+          Object.values(nextMap).filter((e) => !keptForRetry.has(e.id)).map((e) => e.id),
+        )
         for (const id of osPending) {
           if (!activeIds.has(id)) await safeCancel(id)
         }
@@ -202,7 +231,8 @@ export function createReminderService<TState>(deps: ReminderServiceDeps<TState>)
       deps.logger?.warn('ذخیره‌ی وضعیت یادآورهای زمان‌بندی‌شده شکست خورد', e)
     }
 
-    return desired
+    // فقط چیزهایی که واقعاً در سیستم‌عامل ثبت‌اند ( یا قبلاً ثبت شده و بی‌تغییر مانده‌اند )
+    return scheduled
   }
 
   return {
