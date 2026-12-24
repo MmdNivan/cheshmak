@@ -1,12 +1,21 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { fileURLToPath } from 'node:url'
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const isCapacitor = mode === 'capacitor'
 
   return {
+    resolve: {
+      alias: {
+        // انتخاب آداپتور پلتفرم در زمان build؛ بیلد وب هرگز کد Capacitor را نمی‌بیند
+        '#platform-adapter': fileURLToPath(
+          new URL(isCapacitor ? './src/platform/adapters.capacitor.ts' : './src/platform/adapters.web.ts', import.meta.url),
+        ),
+      },
+    },
     // مسیر نسبی assetها هم در GitHub Pages ( زیرپوشه ) و هم در Capacitor WebView درست کار می‌کند
     base: './',
     plugins: [

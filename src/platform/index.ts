@@ -1,39 +1,11 @@
-// ─── نقطه‌ی انتخاب پلتفرم ( فعلاً وب؛ در فاز Capacitor آداپتور اندروید اضافه می‌شود ) ─
+// ─── نقطه‌ی انتخاب پلتفرم ────────────────────────────────────────────────────────
+// خودِ این فایل هیچ آداپتوری را import نمی‌کند؛ Vite با alias `#platform-adapter` بسته به mode
+// یکی از دو فایل را انتخاب می‌کند:
+//   - بیلد وب/PWA و تست‌ها  → adapters.web.ts  ( بدون هیچ کد Capacitor )
+//   - `--mode capacitor`    → adapters.capacitor.ts
+// تنها این خط import است که بین دو بیلد فرق می‌کند؛ بقیه‌ی برنامه فقط PlatformBundle می‌بیند.
 
-import type { BackupPort } from '../core/ports/backup'
-import type { LifecyclePort } from '../core/ports/lifecycle'
-import type { LoggerPort } from '../core/ports/logger'
-import type { NotificationPort } from '../core/ports/notifications'
-import type { ConfigStore, KeyValueStore, SecretStore } from '../core/ports/storage'
-import type { UpdatePort } from '../core/ports/updates'
-import { createWebBackup } from './web/backup.web'
-import { createWebLifecycle } from './web/lifecycle.web'
-import { createWebLogger } from './web/logger.web'
-import { createWebNotifications } from './web/notifications.web'
-import { createWebConfigStore, createWebKeyValueStore, createWebSecretStore } from './web/storage.web'
-import { createWebUpdates } from './web/updates.web'
+import { createPlatform } from '#platform-adapter'
 
-export interface PlatformBundle {
-  storage: KeyValueStore
-  config: ConfigStore
-  secrets: SecretStore
-  notifications: NotificationPort
-  lifecycle: LifecyclePort
-  backup: BackupPort
-  updates: UpdatePort
-  logger: LoggerPort
-}
-
-export function createPlatform(): PlatformBundle {
-  const logger = createWebLogger()
-  return {
-    storage: createWebKeyValueStore('cheshmak', 'kv'),
-    config: createWebConfigStore(logger),
-    secrets: createWebSecretStore(logger),
-    notifications: createWebNotifications(),
-    lifecycle: createWebLifecycle(),
-    backup: createWebBackup(),
-    updates: createWebUpdates(),
-    logger,
-  }
-}
+export { createPlatform }
+export type { PlatformBundle } from './types'

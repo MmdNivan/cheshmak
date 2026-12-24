@@ -1,68 +1,6 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
-
-const SRC = resolve(import.meta.dirname)
-
-function walkTs(dir: string): string[] {
-  const out: string[] = []
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry)
-    if (statSync(full).isDirectory()) out.push(...walkTs(full))
-    else if ((entry.endsWith('.ts') || entry.endsWith('.tsx')) && !entry.endsWith('.test.ts') && !entry.endsWith('.test.tsx')) {
-      out.push(full)
-    }
-  }
-  return out
-}
-
-/** کامنت‌ها را حذف می‌کند تا فقط کد واقعی بررسی شود */
-function stripComments(code: string): string {
-  return code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
-}
-
-function importsOf(file: string): string[] {
-  const text = stripComments(readFileSync(file, 'utf8'))
-  const specs: string[] = []
-  const re = /(?:from\s+|import\s*\(\s*|import\s+)['"]([^'"]+)['"]/g
-  let m: RegExpExecArray | null
-  while ((m = re.exec(text))) specs.push(m[1])
-  return specs
-}
-
-function resolvedImports(file: string): string[] {
-  const dir = resolve(file, '..')
-  return importsOf(file)
-    .filter((s) => s.startsWith('.'))
-    .map((s) => relative(SRC, resolve(dir, s)).replace(/\\/g, '/'))
-}
-
-/** مسیر واقعی یک import نسبی را با پسوند پیدا می‌کند ( '../x' → '../x.ts' یا '../x/index.ts' ) */
-function resolveImport(file: string, spec: string): string | null {
-  if (!spec.startsWith('.')) return null
-  const base = resolve(resolve(file, '..'), spec)
-  const candidates = [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')]
-  for (const c of candidates) {
-    if (existsSync(c) && statSync(c).isFile()) return c
-  }
-  return null
-}
-
-/** همه‌ی فایل‌های src که از یک فایل، مستقیم یا غیرمستقیم، قابل دسترسی‌اند ( شامل خود فایل ) */
-function reachableFrom(entry: string): Set<string> {
-  const seen = new Set<string>()
-  const stack = [entry]
-  while (stack.length) {
-    const file = stack.pop()!
-    if (seen.has(file)) continue
-    seen.add(file)
-    for (const spec of importsOf(file)) {
-      const target = resolveImport(file, spec)
-      if (target && target.startsWith(SRC)) stack.push(target)
-    }
-  }
-  return seen
-}
+import { SRC, importsOf, reachableFrom, readSource, resolvedImports, walkTs } from './testing/importGraph'
 
 describe('architecture boundaries', () => {
   it('core has zero imports from outer layers or browser globals', () => {
@@ -70,7 +8,7 @@ describe('architecture boundaries', () => {
       for (const imp of resolvedImports(file)) {
         expect(imp, `${relative(SRC, file)} imports ${imp}`).toMatch(/^core\//)
       }
-      const code = stripComments(readFileSync(file, 'utf8'))
+      const code = readSource(file)
       expect(code, `${relative(SRC, file)} must not import react`).not.toMatch(/from\s+['"]react['"]/)
       expect(code, `${relative(SRC, file)} must not touch localStorage`).not.toMatch(/\blocalStorage\b/)
       expect(code, `${relative(SRC, file)} must not touch indexedDB`).not.toMatch(/\bindexedDB\b/)
@@ -87,7 +25,7 @@ describe('architecture boundaries', () => {
         expect(imp, `${relative(SRC, file)} imports ${imp}`).not.toMatch(/^infrastructure\/storage\/stateRepository/)
         expect(imp, `${relative(SRC, file)} imports ${imp}`).not.toMatch(/^features\//)
       }
-      const code = stripComments(readFileSync(file, 'utf8'))
+      const code = readSource(file)
       expect(code, `${relative(SRC, file)} must not import react`).not.toMatch(/from\s+['"]react['"]/)
     }
   })
@@ -99,7 +37,7 @@ describe('architecture boundaries', () => {
         expect(imp, `${relative(SRC, file)} imports ${imp}`).not.toMatch(/^features\//)
         expect(imp, `${relative(SRC, file)} imports ${imp}`).not.toMatch(/^app\//)
       }
-      const code = stripComments(readFileSync(file, 'utf8'))
+      const code = readSource(file)
       expect(code, `${relative(SRC, file)} must not import react`).not.toMatch(/from\s+['"]react['"]/)
     }
   })
@@ -113,7 +51,7 @@ describe('architecture boundaries', () => {
           const ok = imp.startsWith('core/') || imp.startsWith(ownPrefix)
           expect(ok, `${relative(SRC, file)} imports forbidden target ${imp}`).toBe(true)
         }
-        const code = stripComments(readFileSync(file, 'utf8'))
+        const code = readSource(file)
         expect(code, `${relative(SRC, file)} must not import react`).not.toMatch(/from\s+['"]react['"]/)
       }
     }
@@ -129,42 +67,44 @@ describe('architecture boundaries', () => {
     }
   })
 
-  it('@capacitor/* packages may only be imported inside platform/', () => {
+  it('@capacitor/* packages may only be imported inside platform/capacitor/', () => {
+    // کد وب ( حتی داخل platform/web/ ) هرگز نباید وابستگی بومی داشته باشد
     for (const file of walkTs(SRC)) {
       const rel = relative(SRC, file).replace(/\\/g, '/')
-      if (rel.startsWith('platform/')) continue
+      if (rel.startsWith('platform/capacitor/')) continue
       for (const spec of importsOf(file)) {
-        expect(spec, `${rel} must not import ${spec} outside platform/`).not.toMatch(/^@capacitor\//)
+        expect(spec, `${rel} must not import ${spec} outside platform/capacitor/`).not.toMatch(/^@capacitor\//)
       }
     }
   })
 
-  it('the web entry point never reaches @capacitor/* through the import graph', () => {
-    const capacitorDir = join(SRC, 'platform', 'capacitor')
-    // تا وقتی آداپتور بومی ساخته نشده، فقط قانون «هیچ import مستقیم بیرون platform/» برقرار است
-    if (!existsSync(capacitorDir)) {
-      for (const file of walkTs(SRC)) {
-        for (const spec of importsOf(file)) {
-          expect(spec, `${relative(SRC, file)} imports ${spec}`).not.toMatch(/^@capacitor\//)
-        }
-      }
-      return
-    }
-    expect(walkTs(capacitorDir).length).toBeGreaterThan(0)
+  it('the web entry point never reaches @capacitor/* or the Capacitor adapter through the import graph', () => {
+    // نقطه‌ی ورود وب: platform/index.ts که با alias به آداپتور وب وصل است
+    const reachable = [...reachableFrom(join(SRC, 'platform', 'index.ts'))].map((f) => relative(SRC, f).replace(/\\/g, '/'))
 
-    // هر فایلی که از نقطه‌ی ورود وب reachable است نباید ( حتی غیرمستقیم ) به @capacitor/* برسد
-    const reachable = reachableFrom(join(SRC, 'platform', 'index.ts'))
-    const offenders = [...reachable].filter((f) => {
-      const rel = relative(SRC, f).replace(/\\/g, '/')
-      return !rel.startsWith('platform/capacitor/') && importsOf(f).some((spec) => spec.startsWith('@capacitor/'))
-    })
-    expect(offenders.map((f) => relative(SRC, f).replace(/\\/g, '/'))).toEqual([])
+    // اثبات اینکه گراف واقعاً دنبال شده و به آداپتور وب رسیده است ( وگرنه این تست چیزی را ثابت نمی‌کند )
+    expect(reachable).toContain('platform/adapters.web.ts')
+    expect(reachable).toContain('platform/web/storage.web.ts')
+
+    // هیچ فایل reachable نباید @capacitor/* را import کند یا به آداپتور/پوشه‌ی Capacitor برسد
+    const offenders = reachable.filter((r) => r.startsWith('platform/capacitor/') || r === 'platform/adapters.capacitor.ts')
+    expect(offenders).toEqual([])
+    const capacitorImports = reachable.filter((r) => importsOf(join(SRC, r)).some((spec) => spec.startsWith('@capacitor/')))
+    expect(capacitorImports).toEqual([])
+  })
+
+  it('the Capacitor build reaches the Capacitor adapter but never the web adapter', () => {
+    // گراف بیلد Capacitor: همان alias با مقدار متفاوت
+    const reachable = [...reachableFrom(join(SRC, 'platform', 'index.ts'), { '#platform-adapter': 'platform/adapters.capacitor.ts' })]
+      .map((f) => relative(SRC, f).replace(/\\/g, '/'))
+    expect(reachable).toContain('platform/adapters.capacitor.ts')
+    // فعلاً آداپتور Capacitor برای پورت‌های وب از ماژول‌های web/ استفاده می‌کند؛ این اشتراک مجاز است
+    expect(reachable.some((r) => r === 'platform/adapters.web.ts')).toBe(false)
   })
 
   it('reachableFrom follows relative imports transitively, including index.ts barrels', () => {
     // با فایل‌های واقعی پروژه: main.tsx باید از طریق bootstrap به core/errors برسد
-    const reached = reachableFrom(join(SRC, 'main.tsx'))
-    const rels = [...reached].map((f) => relative(SRC, f).replace(/\\/g, '/'))
+    const rels = [...reachableFrom(join(SRC, 'main.tsx'))].map((f) => relative(SRC, f).replace(/\\/g, '/'))
     expect(rels).toContain('app/bootstrap.ts')
     expect(rels).toContain('core/errors.ts')
     // و ایمپورت غیرنسبی ( مثل 'react' ) دنبال نمی‌شود

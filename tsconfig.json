@@ -17,7 +17,11 @@
     "skipLibCheck": true,
     "isolatedModules": true,
     "noUncheckedSideEffectImports": true,
-    "types": ["vite/client", "node"]
+    "types": ["vite/client", "node"],
+    "paths": {
+      // برای typecheck و ادیتور؛ Vite همان مسیر را در vite.config.ts با alias انتخاب می‌کند
+      "#platform-adapter": ["./src/platform/adapters.web.ts"]
+    }
   },
   "include": ["src"]
 }

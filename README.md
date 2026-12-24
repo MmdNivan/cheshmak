@@ -38,7 +38,8 @@
 npm install
 npm run dev              # سرور توسعه
 npm run typecheck        # بررسی تایپ‌ها (tsc -b)
-npm test                 # ۲۰۸ تست واحد، integration و property-based (۲۹ فایل، شامل تست مرزهای معماری)
+npm test                 # ۲۱۸ تست واحد، integration و property-based (۳۱ فایل، شامل تست مرزهای معماری)
+npm run android          # بیلد Capacitor + cap sync android ( بعد از نصب SDK )
 npm run build            # خروجی وب / PWA در dist/
 npm run build:capacitor  # خروجی وب بدون Service Worker و Manifest برای Capacitor
 ```
@@ -58,7 +59,7 @@ npm run build:capacitor  # خروجی وب بدون Service Worker و Manifest �
 src/
 ├── core/            # هسته‌ی خالص (تقویم شمسی، خطاها، ادغام/tombstone) و قراردادهای ports/
 ├── infrastructure/  # جزئیات فنی مستقل از UI (مخزن state، مایگریشن‌ها، کلاینت و runner سینک)
-├── platform/        # آداپتورهای محیط اجرا (web/ و در فاز بعدی capacitor/)
+├── platform/        # آداپتورهای محیط اجرا؛ `#platform-adapter` با alias در زمان build بین `adapters.web.ts` ( وب/PWA ) و `adapters.capacitor.ts` ( اندروید ) انتخاب می‌شود و باندل وب هیچ کد Capacitor ندارد
 ├── application/     # سرویس‌ها و storeهای خالص TypeScript (persistence، sync، reminders، backup، today)
 ├── app/             # Composition Root (bootstrap.ts)، پوسته‌ی App، مسیریابی و هوک‌های React
 ├── features/        # فیچرهای مستقل (tasks، habits، events، today، calendar، settings)
