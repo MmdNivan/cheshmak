@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -35,6 +35,33 @@ function resolvedImports(file: string): string[] {
   return importsOf(file)
     .filter((s) => s.startsWith('.'))
     .map((s) => relative(SRC, resolve(dir, s)).replace(/\\/g, '/'))
+}
+
+/** مسیر واقعی یک import نسبی را با پسوند پیدا می‌کند ( '../x' → '../x.ts' یا '../x/index.ts' ) */
+function resolveImport(file: string, spec: string): string | null {
+  if (!spec.startsWith('.')) return null
+  const base = resolve(resolve(file, '..'), spec)
+  const candidates = [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')]
+  for (const c of candidates) {
+    if (existsSync(c) && statSync(c).isFile()) return c
+  }
+  return null
+}
+
+/** همه‌ی فایل‌های src که از یک فایل، مستقیم یا غیرمستقیم، قابل دسترسی‌اند ( شامل خود فایل ) */
+function reachableFrom(entry: string): Set<string> {
+  const seen = new Set<string>()
+  const stack = [entry]
+  while (stack.length) {
+    const file = stack.pop()!
+    if (seen.has(file)) continue
+    seen.add(file)
+    for (const spec of importsOf(file)) {
+      const target = resolveImport(file, spec)
+      if (target && target.startsWith(SRC)) stack.push(target)
+    }
+  }
+  return seen
 }
 
 describe('architecture boundaries', () => {
@@ -110,5 +137,37 @@ describe('architecture boundaries', () => {
         expect(spec, `${rel} must not import ${spec} outside platform/`).not.toMatch(/^@capacitor\//)
       }
     }
+  })
+
+  it('the web entry point never reaches @capacitor/* through the import graph', () => {
+    const capacitorDir = join(SRC, 'platform', 'capacitor')
+    // تا وقتی آداپتور بومی ساخته نشده، فقط قانون «هیچ import مستقیم بیرون platform/» برقرار است
+    if (!existsSync(capacitorDir)) {
+      for (const file of walkTs(SRC)) {
+        for (const spec of importsOf(file)) {
+          expect(spec, `${relative(SRC, file)} imports ${spec}`).not.toMatch(/^@capacitor\//)
+        }
+      }
+      return
+    }
+    expect(walkTs(capacitorDir).length).toBeGreaterThan(0)
+
+    // هر فایلی که از نقطه‌ی ورود وب reachable است نباید ( حتی غیرمستقیم ) به @capacitor/* برسد
+    const reachable = reachableFrom(join(SRC, 'platform', 'index.ts'))
+    const offenders = [...reachable].filter((f) => {
+      const rel = relative(SRC, f).replace(/\\/g, '/')
+      return !rel.startsWith('platform/capacitor/') && importsOf(f).some((spec) => spec.startsWith('@capacitor/'))
+    })
+    expect(offenders.map((f) => relative(SRC, f).replace(/\\/g, '/'))).toEqual([])
+  })
+
+  it('reachableFrom follows relative imports transitively, including index.ts barrels', () => {
+    // با فایل‌های واقعی پروژه: main.tsx باید از طریق bootstrap به core/errors برسد
+    const reached = reachableFrom(join(SRC, 'main.tsx'))
+    const rels = [...reached].map((f) => relative(SRC, f).replace(/\\/g, '/'))
+    expect(rels).toContain('app/bootstrap.ts')
+    expect(rels).toContain('core/errors.ts')
+    // و ایمپورت غیرنسبی ( مثل 'react' ) دنبال نمی‌شود
+    expect(rels.some((r) => r.includes('node_modules'))).toBe(false)
   })
 })
