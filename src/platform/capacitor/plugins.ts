@@ -1,0 +1,6 @@
+// ─── پلاگین‌های Capacitor مورد استفاده‌ی چشمک ────────────────────────────────────
+// تنها محلی که پکیج‌های @capacitor/* را import می‌کند ( به‌جز فایل‌های همین پوشه ).
+// بیلد وب هرگز به این فایل نمی‌رسد؛ انتخاب آداپتور با alias در platform/index.ts انجام می‌شود.
+
+export { App } from '@capacitor/app'
+export { Network } from '@capacitor/network'

@@ -38,7 +38,7 @@
 npm install
 npm run dev              # سرور توسعه
 npm run typecheck        # بررسی تایپ‌ها (tsc -b)
-npm test                 # ۲۱۸ تست واحد، integration و property-based (۳۱ فایل، شامل تست مرزهای معماری)
+npm test                 # ۲۲۸ تست واحد، integration و property-based (۳۳ فایل، شامل تست مرزهای معماری)
 npm run android          # بیلد Capacitor + cap sync android ( بعد از نصب SDK )
 npm run build            # خروجی وب / PWA در dist/
 npm run build:capacitor  # خروجی وب بدون Service Worker و Manifest برای Capacitor
