@@ -56,10 +56,14 @@ export function createStateRepository<TState>(
     } catch (e) {
       options.logger?.error('خواندن متن خام از ذخیره‌سازی اصلی شکست خورد', e)
     }
-    const kvBackup = await kv.get(backupKey)
-    if (kvBackup) return kvBackup
-    const legacyBackup = await config.get(backupKey)
-    return legacyBackup ?? undefined
+    try {
+      const kvBackup = await kv.get(backupKey)
+      if (kvBackup) return kvBackup
+      return (await config.get(backupKey)) ?? undefined
+    } catch (e) {
+      options.logger?.error('خواندن متن خام از ذخیره‌سازی پشتیبان شکست خورد', e)
+      return undefined
+    }
   }
 
   return {
@@ -77,19 +81,36 @@ export function createStateRepository<TState>(
       lastLoadError = undefined
       readOnly = false
       let json: string | undefined
+      let primaryReadFailed = false
       try {
         json = await kv.get(storageKey)
       } catch (e) {
+        primaryReadFailed = true
         lastLoadError = e
         options.logger?.error('خواندن از ذخیره‌سازی اصلی شکست خورد', e)
       }
 
       if (!json) {
-        json = await kv.get(backupKey)
-        if (!json) {
-          const legacyBackup = await config.get(backupKey)
-          if (legacyBackup) json = legacyBackup
+        try {
+          const kvBackup = await kv.get(backupKey)
+          if (!kvBackup) {
+            const legacyBackup = await config.get(backupKey)
+            if (legacyBackup) json = legacyBackup
+          } else {
+            json = kvBackup
+          }
+        } catch (e) {
+          lastLoadError = e
+          options.logger?.error('خواندن از ذخیره‌سازی پشتیبان شکست خورد', e)
         }
+      }
+
+      // داده‌ی اصلی خوانده نشد و نسخه‌ی پشتیبان هم داده‌ای نداشت: وضعیت داده نامعلوم است و
+      // نباید با «کاربر هنوز داده‌ای ندارد» یکی گرفته شود. تا بارگذاری دوباره، نوشتن قفل می‌ماند.
+      if (!json && primaryReadFailed) {
+        readOnly = true
+        options.logger?.error('داده‌ی ذخیره‌شده قابل خواندن نبود؛ ذخیره‌سازی قفل شد')
+        return options.fallback()
       }
 
       if (!json) return options.fallback()

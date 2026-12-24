@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SchemaVersionError } from '../../core/errors'
+import { SchemaVersionError, StorageError } from '../../core/errors'
 import type { ConfigStore, KeyValueStore } from '../../core/ports/storage'
 import { migrateAppState } from './migrations'
 import { createStateRepository } from './stateRepository'
@@ -105,6 +105,72 @@ describe('createStateRepository', () => {
     expect(cfgMap.get('cheshmak:backup')).toBeUndefined()
   })
 
+  it('does not throw out of load() when both primary and backup reads fail, and locks the repository as unreadable', async () => {
+    const kv: KeyValueStore = {
+      get: async (k) => {
+        if (k === 'state') throw new StorageError('primary unreadable')
+        throw new StorageError('backup unreadable')
+      },
+      set: async () => {},
+      remove: async () => {},
+    }
+    const repo = createStateRepository(kv, memoryStores().config, {
+      parse: (raw) => ({ value: Number(raw.value ?? 0) }),
+      fallback: () => ({ value: -1 }),
+    })
+
+    expect(await repo.load()).toEqual({ value: -1 })
+    expect(repo.lastLoadError).toBeInstanceOf(StorageError)
+    expect(repo.isReadOnly).toBe(true)
+  })
+
+  it('treats an unreadable primary as unknown data: no writes until the data can be read again', async () => {
+    const { kv, config, kvMap } = memoryStores()
+    await kv.set('state', JSON.stringify({ value: 7 }))
+    let primaryUnreadable = true
+    const flaky: KeyValueStore = {
+      get: async (k) => {
+        if (k === 'state' && primaryUnreadable) throw new StorageError('primary unreadable')
+        return kvMap.get(k)
+      },
+      set: async (k, v) => { kvMap.set(k, v) },
+      remove: async (k) => { kvMap.delete(k) },
+    }
+    const repo = createStateRepository(flaky, config, {
+      parse: (raw) => ({ value: Number(raw.value ?? 0) }),
+      fallback: () => ({ value: -1 }),
+    })
+
+    const loaded = await repo.load()
+    expect(loaded).toEqual({ value: -1 })
+    expect(repo.isReadOnly).toBe(true)
+    expect(repo.lastLoadError).toBeInstanceOf(StorageError)
+
+    // تا وقتی داده‌ی موجود قابل خواندن نیست، هیچ نوشته‌ای جای آن را نمی‌گیرد
+    await repo.save({ value: 123 })
+    expect(kvMap.get('state')).toBe(JSON.stringify({ value: 7 }))
+
+    // بعد از رفع مشکل خواندن، بارگذاری دوباره قفل را باز می‌کند و داده‌ی واقعی را برمی‌گرداند
+    primaryUnreadable = false
+    expect(await repo.load()).toEqual({ value: 7 })
+    expect(repo.isReadOnly).toBe(false)
+  })
+
+  it('readRaw does not throw when the backup read fails after an unreadable primary', async () => {
+    const kv: KeyValueStore = {
+      get: async (k) => {
+        if (k === 'state') throw new StorageError('primary unreadable')
+        throw new StorageError('backup unreadable')
+      },
+      set: async () => {},
+      remove: async () => {},
+    }
+    const repo = createStateRepository(kv, memoryStores().config, {
+      parse: (raw) => ({ value: Number(raw.value ?? 0) }),
+      fallback: () => ({ value: -1 }),
+    })
+    expect(await repo.readRaw?.()).toBeUndefined()
+  })
   it('default migrateAppState upgrades v1 state automatically', async () => {
     const { kv, config } = memoryStores()
     await kv.set('state', JSON.stringify({ schemaVersion: 1, tasks: [], occasions: [] }))

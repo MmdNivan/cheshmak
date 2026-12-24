@@ -137,6 +137,50 @@ describe('appStore + statePersistence', () => {
     expect(persistence.hasPendingSave()).toBe(true)
   })
 
+  it('allows retrying init after a failed load instead of returning the same rejected promise forever', async () => {
+    let failLoad = true
+    const repo: StateRepository<{ count: number }> = {
+      load: async () => {
+        if (failLoad) throw new Error('storage temporarily unavailable')
+        return { count: 8 }
+      },
+      save: async () => {},
+    }
+    const store = createStore({ count: 0 })
+    const persistence = createStatePersistence(store, repo, undefined, 10_000)
+
+    await expect(persistence.init()).rejects.toThrow('temporarily unavailable')
+    expect(store.isLoaded()).toBe(false)
+
+    failLoad = false
+    await persistence.init()
+    expect(store.isLoaded()).toBe(true)
+    expect(store.getState()).toEqual({ count: 8 })
+  })
+
+  it('reloads the real data on retryLoad when the first load could not read storage', async () => {
+    let unreadable = true
+    const err = new Error('primary unreadable')
+    const repo: StateRepository<{ count: number }> = {
+      load: async () => (unreadable ? { count: 0 } : { count: 8 }),
+      save: async () => {},
+      get lastLoadError() { return unreadable ? err : undefined },
+      get isReadOnly() { return unreadable },
+    }
+    const store = createStore({ count: 0 })
+    const persistence = createStatePersistence(store, repo, undefined, 10_000)
+
+    await persistence.init()
+    expect(store.isLoaded()).toBe(true)
+    expect(store.getLoadError()).toBe(err)
+    expect(persistence.isReadOnly()).toBe(true)
+
+    unreadable = false
+    await persistence.retryLoad()
+    expect(store.getLoadError()).toBeUndefined()
+    expect(persistence.isReadOnly()).toBe(false)
+    expect(store.getState()).toEqual({ count: 8 })
+  })
   it('records loadError on the store when repository reports SchemaVersionError', async () => {
     const err = new SchemaVersionError(3, 2)
     const repo: StateRepository<{ count: number }> = {

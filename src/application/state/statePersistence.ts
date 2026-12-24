@@ -5,8 +5,12 @@ import type { StateRepository } from '../../core/ports/storage'
 import type { Store } from './appStore'
 
 export interface StatePersistence<TState> {
-  /** بارگذاری اولیه ( تک‌وعده‌ای: فراخوانی هم‌زمان فقط یک بار load اجرا می‌کند ) */
+  /** بارگذاری اولیه ( تک‌وعده‌ای: فراخوانی هم‌زمان فقط یک بار load اجرا می‌کند؛ بعد از شکست قابل تکرار ) */
   init(): Promise<void>
+  /** بارگذاری دوباره‌ی داده‌ها روی store ( برای دکمه‌ی «تلاش مجدد» پس از خطای خواندن ) */
+  retryLoad(): Promise<void>
+  /** آیا مخزن از نوشتن منع شده است؟ ( داده‌ی ذخیره‌شده قابل اعتماد خوانده نشده یا از نسخه‌ی جدیدتر است ) */
+  isReadOnly(): boolean
   scheduleSave(): void
   flushSave(): Promise<void>
   hasPendingSave(): boolean
@@ -52,21 +56,40 @@ export function createStatePersistence<TState>(
     })
   }
 
+  /** اعمال نتیجه‌ی بارگذاری روی store؛ مشترک بین init و retryLoad */
+  async function applyLoad(): Promise<void> {
+    const loaded = await repository.load()
+    store.setLoadError(repository.lastLoadError)
+    if (repository.lastLoadError) {
+      logger?.error('خطا در بارگذاری اولیه‌ی داده‌ها', repository.lastLoadError)
+    }
+    store.setState(loaded)
+    store.markLoaded()
+    dirty = false
+    clearTimeout(saveTimer)
+    saveTimer = undefined
+  }
+
   return {
     init(): Promise<void> {
       if (store.isLoaded()) return Promise.resolve()
       if (initPromise) return initPromise
-      initPromise = (async () => {
-        const loaded = await repository.load()
-        if (repository.lastLoadError) {
-          store.setLoadError(repository.lastLoadError)
-          logger?.error('خطا در بارگذاری اولیه‌ی داده‌ها', repository.lastLoadError)
-        }
-        store.setState(loaded)
-        store.markLoaded()
-        dirty = false
-      })()
+      initPromise = applyLoad().finally(() => {
+        // بعد از پایان ( موفق یا ناموفق ) ذخیره می‌شود تا load دوباره اجرا شود؛
+        // تا وقتی در جریان است فراخوانی هم‌زمان همان وعده را می‌گیرد ( single-flight )
+        initPromise = null
+      })
       return initPromise
+    },
+
+    /** بارگذاری دوباره‌ی داده‌ها بعد از رفع خطای خواندن ( دکمه‌ی «تلاش مجدد» ) */
+    async retryLoad(): Promise<void> {
+      await queue
+      await applyLoad()
+    },
+
+    isReadOnly(): boolean {
+      return repository.isReadOnly === true
     },
 
     scheduleSave(): void {
