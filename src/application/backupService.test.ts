@@ -42,7 +42,7 @@ function parseBackup(raw: unknown): TestState {
 }
 
 describe('createBackupService', () => {
-  it('migrates a v1 backup with occasions and deleted records, saves pre-restore snapshot in kv, and flushes', async () => {
+  it('migrates a v1 backup with occasions and deleted records, saves pre-restore snapshot in kv, and durably saves', async () => {
     const storage = memoryStorage()
     let state: TestState = {
       schemaVersion: 2,
@@ -51,7 +51,7 @@ describe('createBackupService', () => {
       tombstones: {},
       resetAt: 0,
     }
-    let flushed = false
+    let saved: TestState | undefined
 
     const v1Backup = JSON.stringify({
       schemaVersion: 1,
@@ -71,12 +71,13 @@ describe('createBackupService', () => {
       getCurrentState: () => state,
       parseBackup,
       applyState: (next) => { state = next },
-      flushSave: async () => { flushed = true },
+      saveState: async (next) => { saved = next },
     })
 
     const res = await svc.restoreBackup()
     expect(res).toEqual({ ok: true })
-    expect(flushed).toBe(true)
+    // همان state ای که به store داده شده باید روی مخزن نوشته شده باشد
+    expect(saved).toBe(state)
     expect(state.schemaVersion).toBe(2)
     expect(state.events.map((e) => e.id)).toEqual(['e1'])
     expect(state.tasks.map((t) => t.id)).toEqual(['t1'])
@@ -92,7 +93,7 @@ describe('createBackupService', () => {
       backup: fakeBackup(JSON.stringify({ schemaVersion: 99, tasks: [] })),
       parseBackup,
       applyState: (next) => { state = next },
-      flushSave: async () => {},
+      saveState: async () => {},
     })
 
     const res = await svc.restoreBackup()
@@ -110,7 +111,7 @@ describe('createBackupService', () => {
       },
       parseBackup,
       applyState: () => {},
-      flushSave: async () => {},
+      saveState: async () => {},
     })
 
     const raw = '{"schemaVersion":9,"tasks":[{"id":"keep"}]}'
@@ -120,32 +121,82 @@ describe('createBackupService', () => {
     expect(exported[0].content).toBe(raw)
   })
 
-  it('returns failure and rolls back in-memory state when flushSave fails during restore', async () => {
+  it('returns failure and keeps the previous state when the durable save of the restored state fails', async () => {
     let state: TestState = {
       schemaVersion: 2,
-      tasks: [{ id: 'cur', title: 'فعلی', updatedAt: 1 }],
+      tasks: [{ id: 'cur', title: 'cur-title', updatedAt: 1 }],
       events: [],
       tombstones: {},
       resetAt: 0,
     }
+    const storage = memoryStorage()
     const svc = createBackupService<TestState>({
       backup: fakeBackup(JSON.stringify({
         schemaVersion: 2,
-        tasks: [{ id: 'restored', title: 'جدید', updatedAt: 2 }],
+        tasks: [{ id: 'restored', title: 'restored-title', updatedAt: 2 }],
         events: [],
         tombstones: {},
         resetAt: 0,
       })),
-      storage: memoryStorage(),
+      storage,
       getCurrentState: () => state,
       parseBackup,
       applyState: (next) => { state = next },
-      flushSave: async () => { throw new Error('disk full') },
+      saveState: async () => { throw new Error('disk full') },
     })
 
     const res = await svc.restoreBackup()
     expect(res.ok).toBe(false)
     if (!res.ok) expect(res.message).toMatch(/ناموفق/)
+    // state قبلی دست‌نخورده مانده و کپی پیش از بازیابی برای بازیابی اضطراری در دسترس است
+    expect(state.tasks.map((t) => t.id)).toEqual(['cur'])
+    const preRestore = JSON.parse(storage.map.get('cheshmak:backup:pre-restore')!) as TestState
+    expect(preRestore.tasks.map((t) => t.id)).toEqual(['cur'])
+  })
+
+  it('returns failure with an empty message when the user cancels the file picker', async () => {
+    const applied: TestState[] = []
+    const svc = createBackupService<TestState>({
+      backup: fakeBackup(null),
+      parseBackup,
+      applyState: (next) => { applied.push(next) },
+      saveState: async () => {},
+    })
+
+    expect(await svc.restoreBackup()).toEqual({ ok: false, message: '' })
+    expect(applied).toEqual([])
+  })
+
+  it('never applies the restored state when its durable save fails', async () => {
+    let state: TestState = {
+      schemaVersion: 2,
+      tasks: [{ id: 'cur', title: 'cur-title', updatedAt: 1 }],
+      events: [],
+      tombstones: {},
+      resetAt: 0,
+    }
+    const applied: string[] = []
+    const svc = createBackupService<TestState>({
+      backup: fakeBackup(JSON.stringify({
+        schemaVersion: 2,
+        tasks: [{ id: 'restored', title: 'restored-title', updatedAt: 2 }],
+        events: [],
+        tombstones: {},
+        resetAt: 0,
+      })),
+      getCurrentState: () => state,
+      parseBackup,
+      applyState: (next) => {
+        applied.push(...next.tasks.map((t) => t.id))
+        state = next
+      },
+      saveState: async () => { throw new Error('disk full') },
+    })
+
+    const res = await svc.restoreBackup()
+    expect(res.ok).toBe(false)
+    // state بازیابی‌شده هرگز به store داده نمی‌شود
+    expect(applied).toEqual([])
     expect(state.tasks.map((t) => t.id)).toEqual(['cur'])
   })
 })

@@ -135,7 +135,7 @@ const backupService = createBackupService<AppState>({
     return normalizeAppState(data)
   },
   applyState: (state) => store.setState(state),
-  flushSave: persistence.flushSave,
+  saveState: persistence.saveImmediate,
   logger: platform.logger,
 })
 

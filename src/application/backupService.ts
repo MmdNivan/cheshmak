@@ -24,7 +24,11 @@ export interface BackupServiceDeps<TState> {
   getCurrentState?: () => TState
   parseBackup(raw: unknown): TState
   applyState(state: TState): void
-  flushSave(): Promise<void>
+  /**
+   * نوشتن مستقیم و قطعی state روی مخزن ( مستقل از dirty بودن store )؛ در شکست reject می‌شود.
+   * فقط بعد از موفقیت آن applyState صدا زده می‌شود تا store هرگز داده‌ی ذخیره‌نشده نشان ندهد.
+   */
+  saveState(state: TState): Promise<void>
   logger?: LoggerPort
 }
 
@@ -56,13 +60,15 @@ export function createBackupService<TState>(deps: BackupServiceDeps<TState>): Ba
             deps.logger?.warn('ذخیره‌ی کپی پیش از بازیابی شکست خورد', e)
           }
         }
-        deps.applyState(state)
+        // ترتیب مهم است: اول نوشتن قطعی روی مخزن، بعد جایگزینی store.
+        // اگر نوشتن شکست بخورد هیچ چیز عوض نمی‌شود و نیازی به rollback نیست.
         try {
-          await deps.flushSave()
-        } catch {
-          if (prevState !== undefined) deps.applyState(prevState)
+          await deps.saveState(state)
+        } catch (e) {
+          deps.logger?.warn('ذخیره‌ی داده‌ی بازیابی‌شده روی دستگاه شکست خورد', e)
           return { ok: false, message: 'ذخیره‌ی داده‌ی بازیابی‌شده روی دستگاه ناموفق بود' }
         }
+        deps.applyState(state)
         return { ok: true }
       } catch (e) {
         deps.logger?.warn('بازیابی پشتیبان شکست خورد', e)
