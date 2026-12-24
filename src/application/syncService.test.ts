@@ -305,4 +305,43 @@ describe('createSyncService', () => {
     stop()
     stopFailing()
   })
+  it('does not deadlock sync when reading the github config throws, and recovers once it is readable again', async () => {
+    let failConfig = true
+    const config = memoryConfig()
+    const throwingConfig: ConfigStore = {
+      ...config,
+      get: async (k) => {
+        if (failConfig) throw new Error('storage unreadable')
+        return config.get(k)
+      },
+      set: config.set,
+      remove: config.remove,
+    }
+    let ran = 0
+    const svc = createSyncService({
+      config: throwingConfig,
+      lifecycle: fakeLifecycle().lifecycle,
+      logger: { debug() {}, warn() {}, error() {} },
+      getState: () => ({}),
+      subscribeState: () => () => {},
+      hasPendingSave: () => false,
+      flushSave: async () => {},
+      runSync: async (): Promise<SyncOutcome> => {
+        ran++
+        return { kind: 'noop' }
+      },
+    })
+
+    // خواندن تنظیمات شکست می‌خورد: sync اجرا نمی‌شود ولی سرویس قفل نمی‌شود
+    const res = await svc.syncNow()
+    expect(res.ok).toBe(false)
+    expect(ran).toBe(0)
+    expect(svc.isSyncing()).toBe(false)
+
+    // بعد از رفع مشکل خواندن، sync عادی کار می‌کند
+    failConfig = false
+    await config.set('cheshmak:github', configuredGithub['cheshmak:github'])
+    expect((await svc.syncNow()).ok).toBe(true)
+    expect(ran).toBe(1)
+  })
 })

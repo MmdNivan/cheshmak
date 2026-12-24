@@ -28,6 +28,7 @@ export function GithubSection() {
   const sync = useSync()
   const [saved, setSaved] = useState<GithubConfig | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [owner, setOwner] = useState('')
   const [repo, setRepo] = useState('')
   const [token, setToken] = useState('')
@@ -36,20 +37,32 @@ export function GithubSection() {
   const [notice, setNotice] = useState<string | null>(null)
   const configured = Boolean(saved)
 
-  useEffect(() => {
+  // خواندن تنظیمات ممکن است به خطای ذخیره‌سازی بخورد؛ «نمی‌توانم بخوانم» با «تنظیم نشده» یکی نیست
+  const loadConfig = () => {
     let active = true
-    void getGithubConfig().then((cfg) => {
-      if (!active) return
-      setSaved(cfg)
-      setOwner(cfg?.owner ?? '')
-      setRepo(cfg?.repo ?? '')
-      setToken(cfg?.token ?? '')
-      setLoading(false)
-    })
+    setLoading(true)
+    setLoadFailed(false)
+    void getGithubConfig().then(
+      (cfg) => {
+        if (!active) return
+        setSaved(cfg)
+        setOwner(cfg?.owner ?? '')
+        setRepo(cfg?.repo ?? '')
+        setToken(cfg?.token ?? '')
+        setLoading(false)
+      },
+      () => {
+        if (!active) return
+        setLoadFailed(true)
+        setLoading(false)
+      },
+    )
     return () => {
       active = false
     }
-  }, [])
+  }
+
+  useEffect(() => loadConfig(), [])
 
   const current = (): GithubConfig => ({ owner: owner.trim(), repo: repo.trim(), token: token.trim(), path: 'state.json', branch: 'main' })
 
@@ -90,6 +103,26 @@ export function GithubSection() {
     setToken('')
     setTest(null)
     setNotice(null)
+  }
+
+  if (loadFailed) {
+    return (
+      <>
+        <div className="section-title">همگام‌سازی با GitHub</div>
+        <div className="card">
+          <div className="row-item">
+            <span style={{ color: 'var(--danger)', fontSize: 13 }}>
+              تنظیمات گیت‌هاب از حافظه‌ی دستگاه خوانده نشد. اگر تنظیماتی داشتی هنوز پاک نشده است.
+            </span>
+          </div>
+          <div className="row">
+            <button type="button" className="btn" onClick={loadConfig}>
+              <RefreshCw size={16} /> تلاش مجدد
+            </button>
+          </div>
+        </div>
+      </>
+    )
   }
 
   if (loading) {

@@ -62,13 +62,20 @@ export function createSyncService<TState>(deps: SyncServiceDeps<TState>): SyncSe
   }
 
   const hasConfig = async (): Promise<boolean> => {
-    if (deps.hasConfig) return deps.hasConfig()
-    const raw = await deps.config.get(configKey)
-    if (!raw) return false
     try {
-      const parsed = JSON.parse(raw) as { owner?: string; repo?: string; token?: string }
-      return Boolean(parsed.owner && parsed.repo && parsed.token)
-    } catch {
+      if (deps.hasConfig) return await deps.hasConfig()
+      const raw = await deps.config.get(configKey)
+      if (!raw) return false
+      try {
+        const parsed = JSON.parse(raw) as { owner?: string; repo?: string; token?: string }
+        return Boolean(parsed.owner && parsed.repo && parsed.token)
+      } catch {
+        return false
+      }
+    } catch (e) {
+      // خطای خواندن ذخیره‌سازی یعنی «نمی‌دانیم تنظیم شده یا نه»، نه «تنظیم نشده».
+      // سرویس نباید قفل شود؛ فقط این دور sync انجام نمی‌شود و بعداً دوباره بررسی می‌شود.
+      deps.logger.warn('خواندن تنظیمات همگام‌سازی شکست خورد', e)
       return false
     }
   }

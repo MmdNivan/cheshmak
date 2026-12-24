@@ -57,9 +57,9 @@ describe('createGithubConfigStore', () => {
 
     const store = createGithubConfigStore(config, secrets)
 
-    // شکست در نوشتن SecretStore: کلید قدیمی هرگز نباید پاک شود
+    // شکست در نوشتن SecretStore: خطا به فراخواننده می‌رسد و کلید قدیمی هرگز نباید پاک شود
     setFailSecSet(true)
-    expect(await store.get()).toBeNull()
+    await expect(store.get()).rejects.toThrow(StorageError)
     expect(cfg.get(LEGACY_GITHUB_CONFIG_KEY)).toBe(legacyPayload)
 
     // با رفع خطا، مهاجرت کامل می‌شود، توکن در SecretStore می‌نشیند و کلید قدیمی پاک می‌شود
@@ -85,5 +85,50 @@ describe('createGithubConfigStore', () => {
 
     setFailRemove(true)
     await expect(store.save(null)).rejects.toThrow(StorageError)
+  })
+  it('rejects on storage read failure instead of reporting "not configured"', async () => {
+    const { config, secrets } = memoryStores()
+    const failingConfig: ConfigStore = {
+      ...config,
+      get: async () => { throw new StorageError('cfg read failed') },
+    }
+    const store = createGithubConfigStore(failingConfig, secrets)
+
+    await expect(store.get()).rejects.toThrow(StorageError)
+  })
+
+  it('rejects on secret store read failure instead of reporting "not configured"', async () => {
+    const { config, secrets } = memoryStores()
+    const failingSecrets: SecretStore = {
+      ...secrets,
+      get: async () => { throw new StorageError('secret read failed') },
+    }
+    const store = createGithubConfigStore(config, failingSecrets)
+
+    await expect(store.get()).rejects.toThrow(StorageError)
+  })
+
+  it('treats a corrupt meta value as not configured and does not throw', async () => {
+    const { cfg, config, secrets } = memoryStores()
+    cfg.set(GITHUB_META_KEY, '{not json')
+    const store = createGithubConfigStore(config, secrets)
+    expect(await store.get()).toBeNull()
+  })
+
+  it('keeps the previous working config when saving a new one fails, without leaving a mixed pair', async () => {
+    const { cfg, sec, config, secrets, setFailSecSet } = memoryStores()
+    const store = createGithubConfigStore(config, secrets)
+    const first = { owner: 'u', repo: 'r', token: 't1', path: 'state.json', branch: 'main' }
+    await store.save(first)
+
+    // نوشتن توکن جدید شکست می‌خورد
+    const second = { owner: 'u2', repo: 'r2', token: 't2', path: 'state.json', branch: 'main' }
+    setFailSecSet(true)
+    await expect(store.save(second)).rejects.toThrow(StorageError)
+
+    // نه ترکیب «متادیتای جدید + توکن قدیمی» باقی می‌ماند و نه تنظیم قبلی از دست می‌رود
+    expect(await store.get()).toEqual(first)
+    expect(cfg.get(GITHUB_META_KEY)).toBe(JSON.stringify({ owner: 'u', repo: 'r', path: 'state.json', branch: 'main' }))
+    expect(sec.get(GITHUB_TOKEN_KEY)).toBe('t1')
   })
 })
