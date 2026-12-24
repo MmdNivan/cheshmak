@@ -38,7 +38,7 @@
 npm install
 npm run dev              # سرور توسعه
 npm run typecheck        # بررسی تایپ‌ها (tsc -b)
-npm test                 # ۱۸۵ تست واحد و property-based (۲۷ فایل، شامل تست مرزهای معماری)
+npm test                 # ۲۰۸ تست واحد، integration و property-based (۲۹ فایل، شامل تست مرزهای معماری)
 npm run build            # خروجی وب / PWA در dist/
 npm run build:capacitor  # خروجی وب بدون Service Worker و Manifest برای Capacitor
 ```
