@@ -43,19 +43,22 @@ function arbAppState(): fc.Arbitrary<AppState> {
       : [{ id: 'inbox', name: 'لیست inbox', color: '#0090ff', sortOrder: 0, createdAt: BASE_TS, updatedAt: BASE_TS + 1 }, ...lists],
   )
 
+  // شرط لازمه‌ی جابه‌جاپذیری: updatedAt یکسان ⇒ رکورد یکسان ( حتی listId ).
+  // چون سیاست tie-break ( برنده‌شدن remote در تساوی ) نامتقارن است، اگر دو دستگاه نسخه‌های متفاوت با
+  // updatedAt برابر داشته باشند ( مثل تسک یکسان در دو لیست ) نتیجه به جهت merge وابسته می‌شود.
+  // در اپ واقعی هر ویرایش updatedAt را جلو می‌برد ( touch )، پس این حالت فقط در نظری رخ می‌دهد؛
+  // آن محدودیت در mergeTieBreak.test.ts به‌صورت صریح و ثابت مستند شده است.
   const arbTasks = fc.uniqueArray(
     fc.record({
       id: fc.constantFrom(...POOL_TASK_IDS),
       off: arbOffset,
-      listId: fc.constantFrom(...POOL_LIST_IDS),
-      done: fc.boolean(),
-    }).map(({ id, off, listId, done }) => ({
+    }).map(({ id, off }) => ({
       id,
       title: `تسک ${id}`,
-      listId,
+      listId: POOL_LIST_IDS[(id.charCodeAt(1) + off) % POOL_LIST_IDS.length],
       priority: 0 as const,
       dueDate: '1405-09-22',
-      done,
+      done: off % 2 === 0,
       subtasks: [],
       createdAt: BASE_TS,
       updatedAt: BASE_TS + 1000 + off * 2,
@@ -206,7 +209,12 @@ function sameSyncedCollections(a: AppState, b: AppState): boolean {
   )
 }
 
-/** هم‌ارزی کامل همه‌ی داده‌های کاربر (به‌جز listId تسک‌ها برای بررسی همگرایی در حذف+احیای هم‌زمان لیست) */
+/**
+ * هم‌ارزی داده‌های کاربر بدون listId تسک‌ها.
+ * listId یک تسک به «کدام نسخه از تسک برنده شد» × «کدام لیست‌ها در آن merge زنده‌اند» وابسته است؛
+ * در تعارض حذف لیست بین دستگاه‌ها این دو به ترتیب merge بستگی دارند ( مستند در mergeTieBreak.test.ts ).
+ * به‌جایش invariantهای «نبود تسک یتیم» و «همگرایی» در خود تست‌ها بررسی می‌شوند.
+ */
 function withoutTaskListId(s: AppState): AppState {
   return {
     ...s,
@@ -216,7 +224,7 @@ function withoutTaskListId(s: AppState): AppState {
 }
 
 test.prop([arbAppState(), arbAppState()])(
-  'mergeStates is commutative on synced data (independent of local device settings)',
+  'mergeStates is commutative when no record shares updatedAt across devices (local settings excluded)',
   (a, b) => {
     const ab = mergeStates(a, b)
     const ba = mergeStates(b, a)
@@ -260,7 +268,8 @@ test.prop([arbAppState(), arbAppState(), arbAppState()])(
       expect(sameSyncedCollections(left, right)).toBe(true)
     }
 
-    // در هر صورت، دو دستگاه پس از یک دور همگام‌سازی به یک حالت پایدار (fixpoint) همگرا می‌شوند و هیچ تسک بدون لیست زنده نمی‌ماند
+    // در هر صورت، پس از یک merge دیگر روی دو نتیجه، به نقطه‌ی ثابت می‌رسیم و هیچ تسکی گم یا یتیم نمی‌شود
+    // ( listId را از این مقایسه بیرون نگه می‌داریم چون در تعارض حذف لیست به ترتیب merge وابسته است )
     const ab = mergeStates(left, right)
     const ba = mergeStates(right, left)
     expect(sameData(withoutTaskListId(ab), withoutTaskListId(ba))).toBe(true)
