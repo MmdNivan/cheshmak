@@ -44,6 +44,9 @@ export function createStatePersistence<TState>(
     clearTimeout(saveTimer)
     saveTimer = undefined
     if (!store.isLoaded() || !dirty) return queue
+    // در مخزن قفل‌شده ( داده‌ی نسخه‌ی جدیدتر یا نخواندنی ) dirty می‌ماند و چیزی نوشته نمی‌شود؛
+    // UI عادی در این حالت نمایش داده نمی‌شود، ولی flush های پس‌زمینه نباید خطای unhandled بسازند
+    if (repository.isReadOnly) return queue
     dirty = false
     return enqueueWrite(async () => {
       try {

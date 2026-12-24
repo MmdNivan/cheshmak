@@ -16,7 +16,11 @@ export function createWebKeyValueStore(
           req.result.createObjectStore(storeName)
         }
       }
-      req.onsuccess = () => resolve(req.result)
+      req.onsuccess = () => {
+        // اگر تب/نسخه‌ی دیگری بخواهد دیتابیس را upgrade کند، اتصال ما نباید مانع شود
+        req.result.onversionchange = () => req.result.close()
+        resolve(req.result)
+      }
       req.onerror = () => reject(req.error ?? new Error('خطا در باز کردن IndexedDB'))
     })
 

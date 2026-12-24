@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SchemaVersionError, StorageError } from '../../core/errors'
+import { ReadOnlyStorageError, SchemaVersionError, StorageError } from '../../core/errors'
 import type { ConfigStore, KeyValueStore } from '../../core/ports/storage'
 import { migrateAppState } from './migrations'
 import { createStateRepository } from './stateRepository'
@@ -98,8 +98,8 @@ describe('createStateRepository', () => {
     expect(kvMap.get('state')).toBe(rawFuture)
     expect(await repo.readRaw?.()).toBe(rawFuture)
 
-    // تلاش برای ذخیره روی مخزن قفل‌شده باید نادیده گرفته شود و داده‌ی نسخه‌ی جدیدتر را خراب نکند
-    await repo.save({ schemaVersion: 2, value: 123 })
+    // تلاش برای ذخیره روی مخزن قفل‌شده رد می‌شود و هرگز موفقیت کاذب گزارش نمی‌کند
+    await expect(repo.save({ schemaVersion: 2, value: 123 })).rejects.toThrow(ReadOnlyStorageError)
     expect(kvMap.get('state')).toBe(rawFuture)
     expect(await kv.get('cheshmak:backup')).toBeUndefined()
     expect(cfgMap.get('cheshmak:backup')).toBeUndefined()
@@ -147,7 +147,7 @@ describe('createStateRepository', () => {
     expect(repo.lastLoadError).toBeInstanceOf(StorageError)
 
     // تا وقتی داده‌ی موجود قابل خواندن نیست، هیچ نوشته‌ای جای آن را نمی‌گیرد
-    await repo.save({ value: 123 })
+    await expect(repo.save({ value: 123 })).rejects.toThrow(ReadOnlyStorageError)
     expect(kvMap.get('state')).toBe(JSON.stringify({ value: 7 }))
 
     // بعد از رفع مشکل خواندن، بارگذاری دوباره قفل را باز می‌کند و داده‌ی واقعی را برمی‌گرداند

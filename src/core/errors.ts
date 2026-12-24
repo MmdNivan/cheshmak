@@ -51,6 +51,14 @@ export class StorageError extends Error {
   }
 }
 
+/** نوشتن روی مخزنی که قفل شده است ( داده‌ی محلی از نسخه‌ی برنامه جدیدتر است یا قابل خواندن نبود ) */
+export class ReadOnlyStorageError extends StorageError {
+  constructor(message = 'ذخیره‌سازی قفل است؛ داده‌ی محلی بازنویسی نمی‌شود') {
+    super(message)
+    this.name = 'ReadOnlyStorageError'
+  }
+}
+
 /** اتمام مهلت درخواست شبکه ( AbortController timeout ) */
 export class TimeoutError extends Error {
   constructor(message = 'درخواست به دلیل کندی یا قطعی اینترنت ناتمام ماند') {

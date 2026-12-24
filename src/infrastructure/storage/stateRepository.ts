@@ -5,7 +5,7 @@
 // اگر نسخه‌ی داده از برنامه جدیدتر باشد ( SchemaVersionError )، مخزن فقط‌خواندنی
 // می‌شود تا هیچ داده‌ای با state خالی بازنویسی نشود.
 
-import { SchemaVersionError } from '../../core/errors'
+import { ReadOnlyStorageError, SchemaVersionError } from '../../core/errors'
 import type { LoggerPort } from '../../core/ports/logger'
 import type { ConfigStore, KeyValueStore, StateRepository } from '../../core/ports/storage'
 import { migrateAppState } from './migrations'
@@ -145,8 +145,8 @@ export function createStateRepository<TState>(
 
     async save(state: TState): Promise<void> {
       if (readOnly) {
-        options.logger?.warn('ذخیره به دلیل جدیدتر بودن نسخه‌ی داده‌ی محلی رد شد')
-        return
+        // resolve بی‌صدا یعنی موفقیت کاذب برای فراخواننده؛ قرارداد این است که نوشتن انجام شده
+        throw new ReadOnlyStorageError()
       }
       const json = JSON.stringify(state)
       await kv.set(storageKey, json)

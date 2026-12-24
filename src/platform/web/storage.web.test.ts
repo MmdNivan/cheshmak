@@ -9,6 +9,8 @@ type FakeTx = {
   onerror: (() => void) | null
   onabort: (() => void) | null
   objectStore: () => IDBObjectStore
+  /** فقط برای تست: اعمال تغییرات معلق و اجرای oncomplete ( commit موفق ) */
+  complete(): void
 }
 
 function createFakeIndexedDB() {
@@ -17,68 +19,57 @@ function createFakeIndexedDB() {
   let nextTxHook: ((tx: FakeTx, req: FakeReq<unknown>, op: () => void) => void) | null = null
   let throwOnTransaction: Error | null = null
 
+  // مدل واقعی‌تر تراکنش: تغییرات در pending می‌مانند و فقط با complete() روی data اعمال می‌شوند.
+  // abort() آن‌ها را دور می‌ریزد ( rollback )، درست مثل IndexedDB واقعی.
   const fakeDb = {
     close: vi.fn(() => { closeCount++ }),
     createObjectStore: vi.fn(),
+    onversionchange: null as ((ev?: unknown) => void) | null,
     objectStoreNames: { contains: () => true },
     transaction: vi.fn(() => {
       if (throwOnTransaction) throw throwOnTransaction
       let tx!: FakeTx
+      const pending = new Map<string, string | undefined>()
+      const commit = () => {
+        for (const [k, v] of pending) {
+          if (v === undefined) data.delete(k)
+          else data.set(k, v)
+        }
+      }
+      const request = <T>(run: () => { result: T; apply: () => void }): FakeReq<T> => {
+        const req: FakeReq<T> = { result: undefined as T, error: null, onsuccess: null, onerror: null }
+        queueMicrotask(() => {
+          const op = () => {
+            const { result, apply } = run()
+            req.result = result
+            apply()
+            req.onsuccess?.()
+          }
+          if (nextTxHook) {
+            const hook = nextTxHook
+            nextTxHook = null
+            hook(tx, req as FakeReq<unknown>, op)
+          } else {
+            op()
+            // مسیر عادی: تراکنش commit می‌شود و بعد oncomplete اجرا می‌شود
+            commit()
+            tx.oncomplete?.()
+          }
+        })
+        return req
+      }
       const objStore = {
-        get(key: string) {
-          const req: FakeReq<string | undefined> = { result: undefined, error: null, onsuccess: null, onerror: null }
-          queueMicrotask(() => {
-            const run = () => {
-              req.result = data.get(key)
-              req.onsuccess?.()
-            }
-            if (nextTxHook) {
-              const hook = nextTxHook
-              nextTxHook = null
-              hook(tx, req as FakeReq<unknown>, run)
-            } else {
-              run()
-              tx.oncomplete?.()
-            }
-          })
-          return req
-        },
-        put(value: string, key: string) {
-          const req: FakeReq<IDBValidKey> = { result: key, error: null, onsuccess: null, onerror: null }
-          queueMicrotask(() => {
-            const run = () => {
-              data.set(key, value)
-              req.onsuccess?.()
-            }
-            if (nextTxHook) {
-              const hook = nextTxHook
-              nextTxHook = null
-              hook(tx, req as FakeReq<unknown>, run)
-            } else {
-              run()
-              tx.oncomplete?.()
-            }
-          })
-          return req
-        },
-        delete(key: string) {
-          const req: FakeReq<undefined> = { result: undefined, error: null, onsuccess: null, onerror: null }
-          queueMicrotask(() => {
-            const run = () => {
-              data.delete(key)
-              req.onsuccess?.()
-            }
-            if (nextTxHook) {
-              const hook = nextTxHook
-              nextTxHook = null
-              hook(tx, req as FakeReq<unknown>, run)
-            } else {
-              run()
-              tx.oncomplete?.()
-            }
-          })
-          return req
-        },
+        get: (key: string) => request<string | undefined>(() => ({ result: data.get(key), apply: () => {} })),
+        put: (value: string, key: string) =>
+          request<IDBValidKey>(() => {
+            pending.set(key, value)
+            return { result: key, apply: () => {} }
+          }),
+        delete: (key: string) =>
+          request<undefined>(() => {
+            pending.set(key, undefined)
+            return { result: undefined, apply: () => {} }
+          }),
       }
       tx = {
         error: null,
@@ -86,11 +77,15 @@ function createFakeIndexedDB() {
         onerror: null,
         onabort: null,
         objectStore: () => objStore as unknown as IDBObjectStore,
+        // فقط برای تست: شبیه‌سازی commit موفق تراکنش
+        complete: () => {
+          commit()
+          tx.oncomplete?.()
+        },
       }
       return tx
     }),
   } as unknown as IDBDatabase
-
   const open = vi.fn(() => {
     const req: FakeReq<IDBDatabase> = { result: fakeDb, error: null, onsuccess: null, onerror: null }
     queueMicrotask(() => req.onsuccess?.())
@@ -101,9 +96,12 @@ function createFakeIndexedDB() {
     data,
     open,
     get closeCount() { return closeCount },
+    get versionChangeHandler(): ((ev: IDBVersionChangeEvent) => unknown) | null {
+      return fakeDb.onversionchange as ((ev: IDBVersionChangeEvent) => unknown) | null
+    },
     abortAfterReqSuccess(err: Error) {
       nextTxHook = (tx, _req, run) => {
-        run() // req.onsuccess اجرا می‌شود ولی commit تراکنش abort می‌شود
+        run() // req.onsuccess اجرا می‌شود ولی commit نمی‌شود: تغییرات rollback می‌شوند
         tx.error = err
         tx.onabort?.()
       }
@@ -168,7 +166,7 @@ describe('createWebKeyValueStore (IndexedDB transactions)', () => {
     idb.abortAfterReqSuccess(new Error('QuotaExceededError'))
 
     await expect(kv.set('state', 'big')).rejects.toThrow('QuotaExceededError')
-    expect(idb.data.get('state')).toBe('big')
+    expect(idb.data.get('state')).toBeUndefined()
     expect(idb.closeCount).toBe(1)
   })
 
@@ -195,6 +193,19 @@ describe('createWebKeyValueStore (IndexedDB transactions)', () => {
     idb.failSynchronousTransaction(new Error('SyncTxError'))
     await expect(kv.get('state')).rejects.toThrow('SyncTxError')
     expect(idb.closeCount).toBe(2)
+  })
+
+  it('closes the connection on versionchange so another tab can upgrade the database', async () => {
+    const idb = createFakeIndexedDB()
+    vi.stubGlobal('indexedDB', { open: idb.open })
+
+    const kv = createWebKeyValueStore()
+    await kv.set('state', 'v')
+    expect(idb.versionChangeHandler).toBeTypeOf('function')
+
+    // یک تب دیگر می‌خواهد دیتابیس را upgrade کند؛ اتصال ما باید بسته شود
+    idb.versionChangeHandler!({} as IDBVersionChangeEvent)
+    expect(idb.closeCount).toBeGreaterThan(0)
   })
 })
 
