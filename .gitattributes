@@ -1,0 +1,17 @@
+# ─── قوانین پایان خط ────────────────────────────────────────────────────────────
+# فایل‌های بومی اندروید ( اسکریپت‌های شل و فایل‌های Gradle ) باید LF بمانند
+# تا روی macOS/Linux و در CI درست اجرا شوند؛ وگرنه gradlew با «bad interpreter» شکست می‌خورد.
+gradlew          text eol=lf
+*.sh             text eol=lf
+android/**/*.gradle        text eol=lf
+android/**/*.properties   text eol=lf
+android/**/*.java         text eol=lf
+android/**/*.xml          text eol=lf
+android/**/*.pro          text eol=lf
+# باینری‌ها هرگز تبدیل نمی‌شوند
+*.jar            binary
+*.png            binary
+*.webp           binary
+*.zip            binary
+*.keystore       binary
+*.jks            binary

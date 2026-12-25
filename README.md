@@ -39,7 +39,9 @@ npm install
 npm run dev              # سرور توسعه
 npm run typecheck        # بررسی تایپ‌ها (tsc -b)
 npm test                 # ۲۲۸ تست واحد، integration و property-based (۳۳ فایل، شامل تست مرزهای معماری)
-npm run android          # بیلد Capacitor + cap sync android ( بعد از نصب SDK )
+# اندروید ( روی ویندوز با SDK و JDK محلی؛ مسیرها در android/local.properties و android/.gradle/config.properties )
+.\scripts\android.ps1                    # بیلد Capacitor + cap sync + assembleDebug
+.\scripts\android.ps1 -SkipWeb           # فقط Gradle ( وقتی وب قبلاً sync شده )
 npm run build            # خروجی وب / PWA در dist/
 npm run build:capacitor  # خروجی وب بدون Service Worker و Manifest برای Capacitor
 ```
@@ -60,6 +62,7 @@ src/
 ├── core/            # هسته‌ی خالص (تقویم شمسی، خطاها، ادغام/tombstone) و قراردادهای ports/
 ├── infrastructure/  # جزئیات فنی مستقل از UI (مخزن state، مایگریشن‌ها، کلاینت و runner سینک)
 ├── platform/        # آداپتورهای محیط اجرا؛ `#platform-adapter` با alias در زمان build بین `adapters.web.ts` ( وب/PWA ) و `adapters.capacitor.ts` ( اندروید ) انتخاب می‌شود و باندل وب هیچ کد Capacitor ندارد
+├── android/         # پروژه‌ی بومی اندروید ( Capacitor )؛ خروجی‌های build و فایل‌های محلی مثل local.properties در Git نیستند
 ├── application/     # سرویس‌ها و storeهای خالص TypeScript (persistence، sync، reminders، backup، today)
 ├── app/             # Composition Root (bootstrap.ts)، پوسته‌ی App، مسیریابی و هوک‌های React
 ├── features/        # فیچرهای مستقل (tasks، habits، events، today، calendar، settings)
