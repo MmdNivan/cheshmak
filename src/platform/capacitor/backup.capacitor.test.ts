@@ -59,6 +59,12 @@ const noPick = () => fakePicker({ files: [] }).picker
 const cancelError = () => new Error('pickFiles canceled.')
 
 describe('createCapacitorBackup', () => {
+  it('tells the UI what the export really is: on Android it opens a share sheet, it does not download', () => {    const { fs } = fakeFilesystem()
+    const { share } = fakeShare()
+    const backup = createCapacitorBackup(depsOf(fs, share, noPick()))
+    expect(backup.exportMode).toBe('share')
+  })
+
   it('exports by writing the text to the injected cache directory and sharing the uri the filesystem returned', async () => {
     const { fs } = fakeFilesystem()
     const { share, shared } = fakeShare()

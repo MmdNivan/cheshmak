@@ -1,4 +1,4 @@
-import { Bell, Download, RotateCcw, Upload } from 'lucide-react'
+import { Bell, Download, RotateCcw, Share2 as ShareIcon, Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { appRuntime } from '../../app/bootstrap'
 import { useAppState } from '../../app/state/hooks'
@@ -14,15 +14,25 @@ const THEMES = [
 
 const PERM_LABEL: Record<NotificationPermission, string> = {
   granted: 'فعال',
-  denied: 'مسدود شده ( از تنظیمات مرورگر باز کن )',
+  denied: 'مسدود شده ( از تنظیمات برنامه یا مرورگر باز کن )',
   default: 'خیر',
-  unsupported: 'پشتیبانی نمی‌شود',
+  unsupported: 'در این نسخه پشتیبانی نمی‌شود',
+}
+
+/** فقط «فعال» باید ظاهرِ روشن بگیرد؛ «پشتیبانی نمی‌شود» و «مسدود» با چیپ خنثی نمایش داده می‌شوند */
+const PERM_CHIP_ON: Record<NotificationPermission, boolean> = {
+  granted: true,
+  denied: false,
+  default: false,
+  unsupported: false,
 }
 
 export function SettingsPage() {
   const state = useAppState()
   const { settings } = state
   const notifications = appRuntime.platform.notifications
+  // در وب فایل دانلود می‌شود؛ در اندروید Share sheet باز می‌شود. دکمه باید همان را بگوید که اتفاق می‌افتد
+  const exportShares = appRuntime.platform.backup.exportMode === 'share'
   const [perm, setPerm] = useState<NotificationPermission>(() =>
     notifications.canNotify() ? 'default' : 'unsupported',
   )
@@ -75,7 +85,7 @@ export function SettingsPage() {
             </small>
           </span>
           {perm === 'granted' || !notifications.canNotify() ? (
-            <span className="chip on">{PERM_LABEL[perm]}</span>
+            <span className={`chip${PERM_CHIP_ON[perm] ? ' on' : ''}`}>{PERM_LABEL[perm]}</span>
           ) : (
             <button type="button" className="btn" onClick={() => void enableNotifications()}>
               <Bell size={16} /> فعال کردن
@@ -90,7 +100,9 @@ export function SettingsPage() {
       <div className="card">
         <div className="row-item">
           <span>پشتیبان‌گیری<br /><small style={{ color: 'var(--text-2)' }}>یک فایل JSON از همه‌ی داده‌ها</small></span>
-          <button type="button" className="btn" onClick={download}><Download size={16} /> دانلود</button>
+          <button type="button" className="btn" onClick={download}>
+            {exportShares ? <ShareIcon size={16} /> : <Download size={16} />} {exportShares ? 'اشتراک‌گذاری' : 'دانلود'}
+          </button>
         </div>
         <div className="row-item">
           <span>بازیابی<br /><small style={{ color: 'var(--text-2)' }}>جایگزین شدن کل داده‌ها</small></span>

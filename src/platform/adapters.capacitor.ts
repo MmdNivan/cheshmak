@@ -5,15 +5,17 @@
 // وضعیت فعلی ( فاز ۱ ): این پورت‌ها بومی‌اند:
 //   - lifecycle: دکمه‌ی Back، پیش‌زمینه/پس‌زمینه، شبکه
 //   - backup:    نوشتن در Cache و Share، خواندن فایل با انتخابگر سیستم
-// بقیه ( storage، notifications، updates ) همان پیاده‌سازی وب هستند و در WebView اندروید
-// اجرا می‌شوند؛ storage بومی ( Preferences + Keystore )، اعلان بومی و به‌روزرسانی APK در فاز ۲ می‌آیند.
+// بقیه ( storage، updates ) همان پیاده‌سازی وب هستند و در WebView اندروید اجرا می‌شوند؛
+// storage بومی ( Preferences + Keystore ) و به‌روزرسانی APK در فاز ۲ می‌آیند.
+// اعلان‌ها در این فاز «پشتیبانی نمی‌شود» گزارش می‌شوند ( notifications.capacitor.ts )؛
+// اعلان بومی در فاز ۲ می‌آید.
 
 import { createCapacitorBackup } from './capacitor/backup.capacitor'
 import { createCapacitorLifecycle } from './capacitor/lifecycle.capacitor'
+import { createUnsupportedNotifications } from './capacitor/notifications.capacitor'
 import { App, Directory, Encoding, FilePicker, Filesystem, Network, Share } from './capacitor/plugins'
 import type { PlatformBundle } from './types'
 import { createWebLogger } from './web/logger.web'
-import { createWebNotifications } from './web/notifications.web'
 import { createWebConfigStore, createWebKeyValueStore, createWebSecretStore } from './web/storage.web'
 
 export function createPlatform(): PlatformBundle {
@@ -22,7 +24,7 @@ export function createPlatform(): PlatformBundle {
     storage: createWebKeyValueStore('cheshmak', 'kv'),
     config: createWebConfigStore(logger),
     secrets: createWebSecretStore(logger),
-    notifications: createWebNotifications(),
+    notifications: createUnsupportedNotifications(),
     lifecycle: createCapacitorLifecycle({
       app: App,
       network: Network,

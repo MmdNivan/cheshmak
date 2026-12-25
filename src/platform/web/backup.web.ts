@@ -4,6 +4,8 @@ import type { BackupPort } from '../../core/ports/backup'
 
 export function createWebBackup(): BackupPort {
   return {
+    exportMode: 'download',
+
     async exportText(filename, content) {
       const blob = new Blob([content], { type: 'application/json' })
       const url = URL.createObjectURL(blob)

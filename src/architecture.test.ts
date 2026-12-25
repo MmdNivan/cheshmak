@@ -102,6 +102,22 @@ describe('architecture boundaries', () => {
     expect(reachable.some((r) => r === 'platform/adapters.web.ts')).toBe(false)
   })
 
+  it('the Capacitor build never reaches the browser Notification API ( until native notifications exist )', () => {
+    // WebView اندروید رفتار یکسانی با Chrome ندارد ( روی بعضی دستگاه‌ها Notification تعریف
+    // نمی‌شود و روی بعضی تعریف می‌شود ولی اعلانی نشان نمی‌دهد ). تا اعلان بومی بیاید، هیچ
+    // فایل reachable نباید به آن دست بزند؛ در فاز ۲ این تست عوض می‌شود.
+    const reachable = [...reachableFrom(join(SRC, 'platform', 'index.ts'), { '#platform-adapter': 'platform/adapters.capacitor.ts' })]
+
+    expect(reachable).toContain(join(SRC, 'platform', 'capacitor', 'notifications.capacitor.ts'))
+    expect(reachable).not.toContain(join(SRC, 'platform', 'web', 'notifications.web.ts'))
+
+    // و خود آداپتورِ «پشتیبانی نمی‌شود» هم واقعاً سراغ Notification جهانی نمی‌رود
+    const offenders = reachable
+      .map((f) => relative(SRC, f).replace(/\\/g, '/'))
+      .filter((r) => r.startsWith('platform/') && /\bnew Notification\b|\bNotification\.(permission|requestPermission)\b/.test(readSource(join(SRC, r))))
+    expect(offenders).toEqual([])
+  })
+
   it('reachableFrom follows relative imports transitively, including index.ts barrels', () => {
     // با فایل‌های واقعی پروژه: main.tsx باید از طریق bootstrap به core/errors برسد
     const rels = [...reachableFrom(join(SRC, 'main.tsx'))].map((f) => relative(SRC, f).replace(/\\/g, '/'))

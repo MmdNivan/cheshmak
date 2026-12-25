@@ -55,6 +55,9 @@ function isPickerCancel(e: unknown): boolean {
 
 export function createCapacitorBackup(deps: CapacitorBackupDeps): BackupPort {
   return {
+    // روی اندروید فایل دانلود نمی‌شود؛ Share sheet باز می‌شود تا کاربر مقصد را انتخاب کند
+    exportMode: 'share',
+
     /**
      * خروجی: نوشتن در Cache و باز کردن Share sheet.
      * Cache انتخاب شد چون پلاگین Share به‌صورت پیش‌فرض فقط فایل‌های Cache را قابل اشتراک می‌داند.
