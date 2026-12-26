@@ -38,7 +38,7 @@
 npm install
 npm run dev              # سرور توسعه
 npm run typecheck        # بررسی تایپ‌ها (tsc -b)
-npm test                 # ۲۴۲ تست واحد، integration و property-based (۳۶ فایل، شامل تست مرزهای معماری)
+npm test                 # ۲۴۵ تست واحد، integration و property-based (۳۶ فایل، شامل تست مرزهای معماری)
 # اندروید ( روی ویندوز با SDK و JDK محلی؛ مسیرها در android/local.properties و android/.gradle/config.properties )
 .\scripts\android.ps1                    # بیلد Capacitor + cap sync + assembleDebug
 .\scripts\android.ps1 -SkipWeb           # فقط Gradle ( وقتی وب قبلاً sync شده )
@@ -82,6 +82,8 @@ React 19 + TypeScript + Vite 8، فونت وزیرمتن (لوکال)، تاری
 | ذخیره‌سازی | وب (IndexedDB داخل WebView)؛ ذخیره‌سازی بومی در فاز ۲ |
 | اعلان یادآور | **پشتیبانی نمی‌شود** تا اعلان بومی در فاز ۲ اضافه شود |
 | به‌روزرسانی | خودکار ندارد ( نصب دستی APK )؛ به‌روزرسانی درون‌برنامه‌ای در فاز ۲ |
+
+CSP در `index.html` برای وب و اندروید یکی است و روی WebView اندروید بدون هیچ تغییری کار می‌کند ( هیچ منبعی رد نمی‌شود ). تنها پیام کنسول، هشدار بی‌ضرر `frame-ancestors` در `<meta>` است که در وب هم همین‌طور است.
 
 ## لایسنس
 

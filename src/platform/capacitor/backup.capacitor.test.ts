@@ -1,10 +1,12 @@
 import { Directory, Encoding } from '@capacitor/filesystem'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  base64ToText,
   createCapacitorBackup,
   MAX_IMPORT_BYTES,
   type FilePickerLike,
   type FilesystemLike,
+  type PickedFileLike,
   type ShareLike,
 } from './backup.capacitor'
 
@@ -43,7 +45,19 @@ function fakeShare() {
   return { share, shared }
 }
 
-type PickResult = { files: { name: string; data?: string; size: number }[] }
+type PickResult = { files: PickedFileLike[] }
+
+/**
+ * شبیه‌سازی وفادار به رفتار واقعی @capawesome/capacitor-file-picker:
+ * با readData داده را Base64 برمی‌گرداند و size طول بایت‌های فایل اصلی است.
+ * ( قبلاً fake متن خام برمی‌گرداند و همین باعث شد باگ decode روی دستگاه دیده نشود )
+ */
+function pickedFileLikeThePlugin(text: string, name = 'backup.json'): PickResult {
+  const bytes = new TextEncoder().encode(text)
+  let bin = ''
+  for (const b of bytes) bin += String.fromCharCode(b)
+  return { files: [{ name, size: bytes.length, data: btoa(bin) }] }
+}
 
 function fakePicker(result: PickResult | Error) {
   // همان امضای FilePickerLike.pickFiles تا آرگومان دریافتی قابل بررسی باشد
@@ -125,10 +139,11 @@ describe('createCapacitorBackup', () => {
     expect(fs.deleteFile).not.toHaveBeenCalled()
   })
 
-  it('imports the picked file content as text', async () => {
+  it('imports the picked file content as text, decoding the Base64 the picker really returns', async () => {
     const { fs } = fakeFilesystem()
     const { share } = fakeShare()
-    const { picker, pickFiles } = fakePicker({ files: [{ name: 'backup.json', size: 42, data: '{"a":1}' }] })
+    // واقعی‌شکل: پلاگین با readData محتوای فایل را Base64 برمی‌گرداند، نه متن خام
+    const { picker, pickFiles } = fakePicker(pickedFileLikeThePlugin('{"a":1}'))
     const backup = createCapacitorBackup(depsOf(fs, share, picker))
 
     expect(await backup.importText()).toBe('{"a":1}')
@@ -139,6 +154,25 @@ describe('createCapacitorBackup', () => {
     // فایل‌های JSON روی بعضی ارائه‌دهنده‌ها octet-stream گزارش می‌شوند
     expect(opts.types).toContain('application/json')
     expect(opts.types).toContain('application/octet-stream')
+  })
+
+  it('decodes a Persian backup byte-for-byte ( UTF-8 split across Base64 )', async () => {
+    const { fs } = fakeFilesystem()
+    const { share } = fakeShare()
+    const text = JSON.stringify({ schemaVersion: 2, lists: [{ name: 'پیش‌فرض' }], tasks: [{ title: 'تست کامیت ۸' }] })
+    const backup = createCapacitorBackup(depsOf(fs, share, fakePicker(pickedFileLikeThePlugin(text)).picker))
+    const out = await backup.importText()
+    expect(out).toBe(text)
+    expect(JSON.parse(out!).tasks[0].title).toBe('تست کامیت ۸')
+  })
+
+  it('accepts a data: URL prefix if a provider ever adds one', async () => {
+    expect(base64ToText('data:application/json;base64,' + btoa('{"a":1}'))).toBe('{"a":1}')
+  })
+
+  it('throws on bytes that are not valid UTF-8 so the service can say the file is invalid', () => {
+    // 0xFF هرگز در UTF-8 معتبر نیست؛ بدون fatal یک U+FFFD بی‌صدا جایگزین می‌شد
+    expect(() => base64ToText('/w==')).toThrow()
   })
 
   it('returns null when the user cancels the picker instead of throwing', async () => {

@@ -1,7 +1,8 @@
 // ─── پشتیبان‌گیری بومی اندروید ( Filesystem + Share + انتخابگر فایل سیستم ) ───────
 // این آداپتور فقط «عملیات فایل» انجام می‌دهد: متن را در Cache می‌نویسد و با Share share می‌کند،
-// یا فایل انتخاب‌شده را می‌خواند و متنش را برمی‌گرداند. هیچ parse، migration یا ذخیره‌ی state
-// اینجا انجام نمی‌شود؛ آن منطق در application/backupService می‌ماند و برای وب و اندروید یکی است.
+// یا فایل انتخاب‌شده را می‌خواند و متنش را برمی‌گرداند ( انتخابگر محتوا را Base64 می‌دهد و اینجا
+// به متن UTF-8 رمزگشایی می‌شود ). هیچ parse، migration یا ذخیره‌ی state اینجا انجام نمی‌شود؛
+// آن منطق در application/backupService می‌ماند و برای وب و اندروید یکی است.
 
 import type { Directory, Encoding, WriteFileOptions } from '@capacitor/filesystem'
 import type { BackupPort } from '../../core/ports/backup'
@@ -51,6 +52,20 @@ const PICKER_CANCELED_MESSAGES = ['pickFiles canceled.', 'pickFiles canceled']
 function isPickerCancel(e: unknown): boolean {
   const msg = e instanceof Error ? e.message : typeof e === 'string' ? e : ''
   return PICKER_CANCELED_MESSAGES.some((m) => msg.trim().toLowerCase() === m.toLowerCase())
+}
+
+/**
+ * پلاگین انتخابگر با `readData` محتوای فایل را به‌صورت Base64 برمی‌گرداند ( نه متن خام ).
+ * متن خام انتظار داشتن باعث می‌شد JSON.parse روی "eyJ…" بشکند و «فایل معتبر نیست» نشان داده شود.
+ * پیشوند `data:…;base64,` هم پذیرفته می‌شود. `fatal: true` یعنی بایت‌های غیر UTF-8 به‌جای متن
+ * بی‌معنی خطا می‌دهند؛ متن فارسی بکاپ با TextDecoder درست رمزگشایی می‌شود.
+ */
+export function base64ToText(base64: string): string {
+  const clean = base64.replace(/^data:[^;]*;base64,/, '')
+  const bin = atob(clean)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
 }
 
 export function createCapacitorBackup(deps: CapacitorBackupDeps): BackupPort {
@@ -109,7 +124,7 @@ export function createCapacitorBackup(deps: CapacitorBackupDeps): BackupPort {
       if (typeof file.data !== 'string') {
         throw new Error('محتوای فایل انتخاب‌شده خوانده نشد')
       }
-      return file.data
+      return base64ToText(file.data)
     },
   }
 }

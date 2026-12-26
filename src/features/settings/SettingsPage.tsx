@@ -38,6 +38,7 @@ export function SettingsPage() {
   )
   const [confirmReset, setConfirmReset] = useState(false)
   const [restoreError, setRestoreError] = useState<string | null>(null)
+  const [exportError, setExportError] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
@@ -51,8 +52,15 @@ export function SettingsPage() {
 
   const enableNotifications = async () => setPerm(await notifications.requestPermission())
 
-  const download = () => {
-    void appRuntime.backupService.exportBackup(state)
+  // اگر خروجی شکست بخورد ( مثلاً سیستم اجازه‌ی باز کردن Share sheet را ندهد ) کاربر باید بفهمد؛
+  // در غیر این صورت دکمه هیچ واکنشی نشان نمی‌دهد و فکر می‌کند بکاپ گرفته شده
+  const download = async () => {
+    setExportError(null)
+    try {
+      await appRuntime.backupService.exportBackup(state)
+    } catch {
+      setExportError('پشتیبان‌گیری انجام نشد؛ دوباره تلاش کن')
+    }
   }
 
   const restore = async () => {
@@ -100,10 +108,15 @@ export function SettingsPage() {
       <div className="card">
         <div className="row-item">
           <span>پشتیبان‌گیری<br /><small style={{ color: 'var(--text-2)' }}>یک فایل JSON از همه‌ی داده‌ها</small></span>
-          <button type="button" className="btn" onClick={download}>
+          <button type="button" className="btn" onClick={() => void download()}>
             {exportShares ? <ShareIcon size={16} /> : <Download size={16} />} {exportShares ? 'اشتراک‌گذاری' : 'دانلود'}
           </button>
         </div>
+        {exportError && (
+          <div className="row-item">
+            <span style={{ color: 'var(--danger)', fontSize: 13 }}>{exportError}</span>
+          </div>
+        )}
         <div className="row-item">
           <span>بازیابی<br /><small style={{ color: 'var(--text-2)' }}>جایگزین شدن کل داده‌ها</small></span>
           <button type="button" className="btn" onClick={() => void restore()}><Upload size={16} /> انتخاب فایل</button>
